@@ -1,0 +1,80 @@
+# ==============================================================================
+# e-Traffic AI — .gitignore
+# Ẩn toàn bộ dữ liệu runtime, video, model weights lớn, database, cache & secret
+# ==============================================================================
+
+# -------------------- 1. Python Cache & Virtual Environments --------------------
+__pycache__/
+*.py[cod]
+*$py.class
+.pycache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+ENV/
+*.egg-info/
+pip-wheel-metadata/
+
+# -------------------- 2. Secrets & Environment Files --------------------
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# -------------------- 3. Toàn bộ Dữ liệu Core (data/) --------------------
+# Ẩn toàn bộ video mẫu, video upload, video output, ảnh bằng chứng,
+# dữ liệu biển số CSV, database SQLite, báo cáo Excel, ROI runtime & cache Ultralytics
+data/*
+!data/.gitkeep
+!data/raw_videos/.gitkeep
+
+# -------------------- 4. Model Weights dung lượng lớn --------------------
+# GitHub giới hạn 100MB/file (VD: Accident.pt = 121MB) — giữ lại models/tracker/*.yaml
+models/weights/*
+!models/weights/.gitkeep
+*.pt
+*.pth
+*.onnx
+*.engine
+*.weights
+*.safetensors
+*.ckpt
+
+# -------------------- 5. Database, Exports, Logs & Media nặng --------------------
+*.db
+*.sqlite
+*.sqlite3
+*.csv
+*.xlsx
+*.xls
+*.log
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
+# Giữ lại video nền nhẹ cho Trang chủ (nếu muốn ẩn luôn thì xóa dòng dưới)
+!frontend/public/homepage.mp4
+
+# -------------------- 6. Frontend (Node / Vite / TypeScript) --------------------
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/build/
+frontend/.vite/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# -------------------- 7. IDE, Editor & OS --------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini

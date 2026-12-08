@@ -1,0 +1,8 @@
+# Cấu hình siêu tham số cho ByteTrack (tối ưu chống nhảy ID & giảm ID rác)
+tracker_type: bytetrack
+track_high_thresh: 0.35
+track_low_thresh: 0.15
+new_track_thresh: 0.40
+track_buffer: 60
+match_thresh: 0.85
+fuse_score: True
