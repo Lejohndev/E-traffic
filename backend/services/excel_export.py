@@ -54,7 +54,7 @@ STATUS_VI = {
     "exported": "Đã xuất biên bản",
     "dismissed": "Đã bỏ qua",
     "active": "Đang kích hoạt SOS",
-    "dispatched": "Đã gọi 115",
+    "dispatched": "Đã gửi cảnh báo",
     "cancelled": "Đã hủy (Báo nhầm)",
     "resolved": "Đã xử lý",
 }
@@ -147,7 +147,7 @@ def build_excel_workbook(db: Session) -> Workbook:
         ["Vi phạm vượt đèn đỏ & Biển số", "Vi phạm & Biển số", len(violations), "Đồng bộ từ PaddleOCR & CSV"],
         ["Lưu lượng & Mật độ giao thông", "Lưu lượng & Mật độ", len(metrics), "Thống kê theo khung 15 phút & Zone ROI"],
         ["Sự cố Tai nạn & Cảnh báo SOS", "Tai nạn & SOS", len(incidents), "Phân cấp Mức 1 / Mức 2 / Mức 3"],
-        ["Nhật ký Phản hồi Tự động", "Nhật ký Phản hồi", len(logs), "Log Celery / Telegram CSGT / Twilio 115"],
+        ["Nhật ký Phản hồi Tự động", "Nhật ký Phản hồi", len(logs), "Log Celery / Telegram"],
         ["Danh sách Nguồn Video / Camera", "Danh sách Nguồn Video", len(cameras), "Video cục bộ, YouTube Live & RTSP"],
     ]
 

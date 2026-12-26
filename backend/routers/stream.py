@@ -24,19 +24,32 @@ def get_stream_status():
 @router.post("/start", response_model=StreamStatusOut)
 def start_stream(payload: StreamStartRequest, db: Session = Depends(get_db)):
     """Khởi động hoặc chuyển đổi phân hệ AI (`overview`, `traffic_flow`, `violations`, `accident_sos`)."""
+    import os
+
     resolved_source = payload.source
     cam_code = payload.camera_code or "cam_nga_tu_a"
+    resolved_location = (payload.location_name or "").strip()
+
+    cam = None
+    if resolved_source:
+        abs_src = os.path.abspath(resolved_source) if os.path.exists(resolved_source) else resolved_source
+        cam = db.query(Camera).filter(Camera.source == abs_src).first() or db.query(Camera).filter(Camera.source == resolved_source).first()
+    if cam is None:
+        cam = db.query(Camera).filter(Camera.code == cam_code).first()
 
     if not resolved_source:
-        cam = db.query(Camera).filter(Camera.code == cam_code).first()
         if not cam:
             raise HTTPException(status_code=404, detail=f"Không tìm thấy camera '{cam_code}'.")
         resolved_source = cam.source
 
+    if not resolved_location and cam and cam.location_name:
+        resolved_location = cam.location_name
+
     return stream_manager.start(
         source=resolved_source,
         mode=payload.mode,
-        camera_code=cam_code,
+        camera_code=cam.code if cam else cam_code,
+        location_name=resolved_location or None,
         conf_threshold=payload.conf_threshold,
         allow_right_turn=payload.allow_right_turn,
         loop_video=payload.loop_video,

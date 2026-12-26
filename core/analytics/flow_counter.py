@@ -107,7 +107,7 @@ class FlowZone:
         medium_threshold: int = DENSITY_MEDIUM_THRESHOLD,
         heavy_threshold: int = DENSITY_HEAVY_THRESHOLD,
         window_seconds: float = 60.0,
-        confirm_hold_seconds: float = 0.5,
+        confirm_hold_seconds: float = 1.0,
         pcu_weights: Optional[Dict[str, float]] = None,
     ):
         """
@@ -139,16 +139,17 @@ class FlowZone:
         self.class_counts: Dict[str, int] = {}  # Phân loại tích lũy theo loại xe
         self.counted_ids: Set[int] = set()      # Danh sách các ID xe đã đếm (chống đếm trùng)
 
-        # Cửa sổ trượt 30 giây theo ID xe: giữ mỗi ID trong `window_seconds` rồi tự động loại bỏ
+        # Cửa sổ trượt chuẩn theo thời gian (mặc định đúng 60s = 1 phút):
+        # giữ mỗi ID đúng `window_seconds` kể từ lúc được tính vào PCU rồi tự động loại bỏ
         self.window_seconds: float = max(5.0, float(window_seconds))
-        self.window_vehicles: Dict[int, Dict[str, Any]] = {}  # track_id -> {"class_name": str, "entered_at": float}
+        self.window_vehicles: Dict[int, Dict[str, Any]] = {}  # track_id -> {"class_name", "counted_at", ...}
         self.window_total: int = 0
         self.window_by_class: Dict[str, int] = {}
 
         # Bộ đếm số frame hiện diện trong zone của từng xe: track_id -> frames_inside
         self.presence_tracker: Dict[int, int] = {}
 
-        # Hàng đợi xác thực (mặc định 0.5 giây): giữ ID đủ thời gian để bầu chọn đúng loại xe rồi mới tính vào trọng số
+        # Hàng đợi xác thực (mặc định 1.0 giây): giữ ID đủ thời gian để bầu chọn đúng loại xe rồi mới tính vào trọng số
         self.confirm_hold_seconds: float = max(0.0, float(confirm_hold_seconds))
         self.pending_vehicles: Dict[int, Dict[str, Any]] = {}  # tid -> {"first_seen_ts", "votes", "last_seen_ts"}
 
@@ -160,10 +161,13 @@ class FlowZone:
                     self.pcu_weights[k] = max(0.05, float(v))
 
         # Chỉ số đánh giá mật độ theo từng làn thuần túy bằng Trọng số quy đổi (PCU)
+        # Kết hợp Hysteresis (vùng trễ hạ ngưỡng) + Hold Debounce để KHÔNG nhảy qua nhảy lại giữa các ngưỡng
         self.pcu_score: float = 0.0
         self.congestion_reason: str = "Lưu thông thông thoáng"
-        self._heavy_since_ts: Optional[float] = None
-        self.heavy_debounce_sec: float = 1.5
+        self._pending_level: Optional[str] = None
+        self._pending_level_since: Optional[float] = None
+        self.upgrade_hold_sec: float = 2.0    # Duy trì >= 2.0s để tăng mức cảnh báo
+        self.downgrade_hold_sec: float = 3.5  # Duy trì >= 3.5s dưới ngưỡng trễ mới hạ mức cảnh báo
 
     def set_density_thresholds(self, medium_threshold: int, heavy_threshold: int) -> None:
         """
@@ -174,6 +178,8 @@ class FlowZone:
         """
         self.medium_threshold = max(1, int(medium_threshold))
         self.heavy_threshold = max(self.medium_threshold + 1, int(heavy_threshold))
+        self._pending_level = None
+        self._pending_level_since = None
         if self.pcu_score >= self.heavy_threshold:
             self.density_level = "HEAVY"
         elif self.pcu_score >= self.medium_threshold:
@@ -223,17 +229,18 @@ class FlowZone:
         ]
         return any(self.is_point_inside(pt) for pt in check_pts)
 
-    def update(self, active_vehicles: List[Any]) -> List[Dict[str, Any]]:
+    def update(self, active_vehicles: List[Any], current_ts: Optional[float] = None) -> List[Dict[str, Any]]:
         """
         Cập nhật trạng thái phương tiện trong đoạn đường.
 
         :param active_vehicles: Danh sách xe đang theo dõi (TrackedVehicle hoặc dict)
+        :param current_ts: Dấu thời gian chuẩn (giây video với file cục bộ, hoặc monotonic với live stream)
         :return: Danh sách sự kiện xe mới được ghi nhận vào lưu lượng đoạn đường
         """
         current_zone_ids = set()
         events = []
         current_active = 0
-        now_ts = time.time()
+        now_ts = float(current_ts) if current_ts is not None else time.monotonic()
         active_tids = {
             (v.track_id if hasattr(v, "track_id") else v["track_id"])
             for v in active_vehicles
@@ -260,13 +267,16 @@ class FlowZone:
                 current_active += 1
                 self.presence_tracker[tid] = self.presence_tracker.get(tid, 0) + 1
 
-                # Nếu ID đã xác thực & nằm trong cửa sổ đếm -> chỉ cập nhật vị trí mới nhất (giữ ổn định loại xe)
+                # Nếu ID đã xác thực & đang nằm trong cửa sổ PCU -> chỉ cập nhật vị trí mới nhất
                 if tid in self.window_vehicles:
                     self.window_vehicles[tid]["last_bbox"] = list(bbox)
                     self.window_vehicles[tid]["last_centroid"] = (float(cx), float(cy))
                     self.window_vehicles[tid]["last_seen_ts"] = now_ts
+                elif tid in self.counted_ids:
+                    # ID này đã từng được đếm đủ 1 vòng window_seconds và đã được loại bỏ -> không tái đếm lặp lại gây giật PCU
+                    continue
                 else:
-                    # BƯỚC GIỮ XÁC THỰC 0.5 GIÂY: tích lũy điểm tin cậy theo từng loại xe trước khi tính trọng số
+                    # BƯỚC GIỮ XÁC THỰC (confirm_hold_seconds): tích lũy điểm tin cậy theo từng loại xe trước khi tính trọng số
                     p_info = self.pending_vehicles.get(tid)
                     if p_info is None:
                         p_info = {
@@ -279,7 +289,7 @@ class FlowZone:
                         p_info["last_seen_ts"] = now_ts
                         p_info["votes"][norm_cls] = p_info["votes"].get(norm_cls, 0.0) + conf
 
-                    # Chỉ chốt loại xe & cộng trọng số PCU khi đã giữ đủ >= 0.5 giây
+                    # Chỉ chốt loại xe & cộng trọng số PCU khi đã giữ đủ >= confirm_hold_seconds
                     if (now_ts - p_info["first_seen_ts"]) >= self.confirm_hold_seconds:
                         voted_cls = max(p_info["votes"], key=p_info["votes"].get)
                         del self.pending_vehicles[tid]
@@ -304,7 +314,7 @@ class FlowZone:
                                     break
 
                         if reid_old_tid is not None:
-                            # Kế thừa ID cũ bị nhảy -> KHÔNG tăng bộ đếm
+                            # Kế thừa ID cũ bị nhảy -> KHÔNG tăng bộ đếm, giữ nguyên thời điểm bắt đầu tính PCU
                             old_entry = self.window_vehicles.pop(reid_old_tid)
                             self.window_vehicles[tid] = {
                                 "class_name": old_entry["class_name"],
@@ -315,6 +325,7 @@ class FlowZone:
                             }
                             self.counted_ids.add(tid)
                         else:
+                            # Ghi nhận chính xác thời điểm bắt đầu tính vào PCU -> giữ đúng `window_seconds` (mặc định 60s)
                             self.window_vehicles[tid] = {
                                 "class_name": voted_cls,
                                 "entered_at": now_ts,
@@ -322,17 +333,16 @@ class FlowZone:
                                 "last_centroid": (float(cx), float(cy)),
                                 "last_seen_ts": now_ts,
                             }
-                            if tid not in self.counted_ids:
-                                self.counted_ids.add(tid)
-                                self.total_flow += 1
-                                self.class_counts[voted_cls] = self.class_counts.get(voted_cls, 0) + 1
-                                events.append({
-                                    "type": "ZONE_ENTRY",
-                                    "zone_id": self.zone_id,
-                                    "zone_name": self.name,
-                                    "track_id": tid,
-                                    "class_name": voted_cls,
-                                })
+                            self.counted_ids.add(tid)
+                            self.total_flow += 1
+                            self.class_counts[voted_cls] = self.class_counts.get(voted_cls, 0) + 1
+                            events.append({
+                                "type": "ZONE_ENTRY",
+                                "zone_id": self.zone_id,
+                                "zone_name": self.name,
+                                "track_id": tid,
+                                "class_name": voted_cls,
+                            })
 
         # Dọn dẹp các xe đang chờ xác thực nhưng đã biến mất quá 1.0s
         stale_pending = [
@@ -342,10 +352,10 @@ class FlowZone:
         for tid in stale_pending:
             del self.pending_vehicles[tid]
 
-        # Loại bỏ các ID xe đã quá cửa sổ thời gian đếm (mặc định 60s)
+        # Loại bỏ các ID xe đã đủ đúng cửa sổ thời gian đếm (mặc định 60.0s = 1 phút kể từ lúc được đếm)
         expired_win = [
             tid for tid, info in self.window_vehicles.items()
-            if (now_ts - info["entered_at"]) > self.window_seconds
+            if (now_ts - info["entered_at"]) >= self.window_seconds
         ]
         for tid in expired_win:
             del self.window_vehicles[tid]
@@ -364,31 +374,68 @@ class FlowZone:
 
         self.active_occupancy = current_active
 
-        # Tính tổng trọng số quy đổi (PCU) của các xe đã xác thực trong làn
+        # Tính tổng trọng số quy đổi (PCU) của các xe đang nằm trong cửa sổ 1 phút
         pcu_total = 0.0
         for cls_k, cnt_v in win_counts.items():
             pcu_total += cnt_v * self.pcu_weights.get(cls_k, VN_PCU_WEIGHTS.get(cls_k, 1.0))
         self.pcu_score = round(pcu_total, 1)
 
-        # Xác định mật độ theo từng làn thuần túy bằng Ngưỡng Trọng số PCU (+ debounce 1.5s chống nháy)
+        # Đánh giá mật độ theo từng làn bằng Ngưỡng PCU kết hợp:
+        # 1) Hysteresis (vùng trễ hạ ngưỡng ~10%, tối thiểu 2 PCU) chống dao động quanh biên 30 / 60
+        # 2) Hold Debounce (2.0s khi tăng mức, 3.5s khi hạ mức) để KHÔNG chuyển qua chuyển lại liên tục
         prev_level = self.density_level
-        if self.pcu_score >= self.heavy_threshold:
-            if self._heavy_since_ts is None:
-                self._heavy_since_ts = now_ts
-            if (now_ts - self._heavy_since_ts) >= self.heavy_debounce_sec:
-                new_level = "HEAVY"
-                reason = f"Mật độ xe cực kì cao ({self.pcu_score:.1f} / {self.heavy_threshold} PCU · {self.window_total} xe)"
+        hyst_heavy = max(2.0, min(5.0, round(self.heavy_threshold * 0.10, 1)))
+        hyst_med = max(2.0, min(4.0, round(self.medium_threshold * 0.10, 1)))
+
+        if prev_level == "HEAVY":
+            if self.pcu_score >= (self.heavy_threshold - hyst_heavy):
+                target_level = "HEAVY"
+            elif self.pcu_score >= (self.medium_threshold - hyst_med):
+                target_level = "MODERATE"
             else:
-                new_level = "MODERATE"
-                reason = f"Đang xác thực mật độ cực kì cao ({self.pcu_score:.1f} / {self.heavy_threshold} PCU)"
+                target_level = "CLEAR"
+        elif prev_level == "MODERATE":
+            if self.pcu_score >= self.heavy_threshold:
+                target_level = "HEAVY"
+            elif self.pcu_score >= (self.medium_threshold - hyst_med):
+                target_level = "MODERATE"
+            else:
+                target_level = "CLEAR"
+        else:  # CLEAR
+            if self.pcu_score >= self.heavy_threshold:
+                target_level = "HEAVY"
+            elif self.pcu_score >= self.medium_threshold:
+                target_level = "MODERATE"
+            else:
+                target_level = "CLEAR"
+
+        level_rank = {"CLEAR": 0, "MODERATE": 1, "HEAVY": 2}
+        if target_level == prev_level:
+            self._pending_level = None
+            self._pending_level_since = None
+            new_level = prev_level
         else:
-            self._heavy_since_ts = None
-            if self.pcu_score >= self.medium_threshold:
-                new_level = "MODERATE"
-                reason = f"Mật độ xe cao ({self.pcu_score:.1f} / {self.heavy_threshold} PCU · {self.window_total} xe)"
+            if self._pending_level != target_level:
+                self._pending_level = target_level
+                self._pending_level_since = now_ts
+            req_hold = (
+                self.upgrade_hold_sec
+                if level_rank[target_level] > level_rank[prev_level]
+                else self.downgrade_hold_sec
+            )
+            if self._pending_level_since is not None and (now_ts - self._pending_level_since) >= req_hold:
+                new_level = target_level
+                self._pending_level = None
+                self._pending_level_since = None
             else:
-                new_level = "CLEAR"
-                reason = f"Lưu thông thông thoáng ({self.pcu_score:.1f} PCU · {self.window_total} xe)"
+                new_level = prev_level
+
+        if new_level == "HEAVY":
+            reason = f"Mật độ xe cực kì cao ({self.pcu_score:.1f} / {self.heavy_threshold} PCU · {self.window_total} xe)"
+        elif new_level == "MODERATE":
+            reason = f"Mật độ xe cao ({self.pcu_score:.1f} / {self.heavy_threshold} PCU · {self.window_total} xe)"
+        else:
+            reason = f"Lưu thông thông thoáng ({self.pcu_score:.1f} PCU · {self.window_total} xe)"
 
         self.density_level = new_level
         self.density_color = DENSITY_COLORS.get(new_level, DENSITY_COLORS["CLEAR"])
@@ -472,7 +519,7 @@ class FlowCounter:
         medium_threshold: int = DENSITY_MEDIUM_THRESHOLD,
         heavy_threshold: int = DENSITY_HEAVY_THRESHOLD,
         window_seconds: float = 60.0,
-        confirm_hold_seconds: float = 0.5,
+        confirm_hold_seconds: float = 1.0,
         pcu_weights: Optional[Dict[str, float]] = None,
     ):
         self.zones: Dict[str, FlowZone] = {}
@@ -603,11 +650,12 @@ class FlowCounter:
         self.tripwires[name] = tw
         return tw
 
-    def update(self, active_vehicles: List[Any]) -> Dict[str, Any]:
+    def update(self, active_vehicles: List[Any], current_ts: Optional[float] = None) -> Dict[str, Any]:
         """
         Cập nhật lưu lượng cho tất cả các đoạn đường và các vạch đếm.
 
         :param active_vehicles: Danh sách xe đang chạy từ VehicleTracker.update()
+        :param current_ts: Dấu thời gian chuẩn (giây video với file cục bộ, monotonic với live stream)
         :return: Báo cáo chi tiết lưu lượng
         """
         all_events = []
@@ -615,7 +663,7 @@ class FlowCounter:
         # 1. Cập nhật lưu lượng theo từng đoạn đường (Zones)
         zones_report = {}
         for zid, zone in self.zones.items():
-            evs = zone.update(active_vehicles)
+            evs = zone.update(active_vehicles, current_ts=current_ts)
             all_events.extend(evs)
             zones_report[zid] = {
                 "name": zone.name,
@@ -681,6 +729,7 @@ class FlowCounter:
 
 def stream_flow_counter(
     source: Optional[Union[str, int]] = None,
+    roi_source: Optional[Union[str, int]] = None,
     model_path: str = YOLO_VEHICLE_MODEL,
     conf_threshold: float = DEFAULT_VEHICLE_CONF,
     roi_file: str = ROI_CONFIG_FILE,
@@ -690,7 +739,7 @@ def stream_flow_counter(
     medium_threshold: int = DENSITY_MEDIUM_THRESHOLD,
     heavy_threshold: int = DENSITY_HEAVY_THRESHOLD,
     window_seconds: float = 60.0,
-    confirm_hold_seconds: float = 0.5,
+    confirm_hold_seconds: float = 1.0,
     pcu_weights: Optional[Dict[str, float]] = None,
     skip_frames: int = 0,
     max_frames: int = 0,
@@ -724,9 +773,10 @@ def stream_flow_counter(
         pcu_weights=pcu_weights,
     )
 
+    roi_key_src = roi_source if roi_source is not None else resolved_src
     if draw_roi or redraw_roi:
         zones_drawn = select_roi_interactive(
-            video_source=resolved_src,
+            video_source=roi_key_src,
             save_path=roi_file,
             force_redraw=redraw_roi,
         )
@@ -742,7 +792,7 @@ def stream_flow_counter(
         flow_counter.load_zones_from_config(
             roi_file,
             target_size=(width, height),
-            video_source=resolved_src,
+            video_source=roi_key_src,
         )
 
     if not flow_counter.zones:
@@ -767,17 +817,25 @@ def stream_flow_counter(
         for z in flow_counter.zones.values()
     ]
 
-    detector = VehicleDetector(model_path=model_path, conf_threshold=conf_threshold, roi_zones=zones_list)
+    # Hạ nhẹ conf xuống tối đa 0.18 khi chạy phân tích lưu lượng để bắt đủ xe nhỏ/xe bị che 1 phần khi đường đông
+    effective_conf = min(float(conf_threshold), 0.18)
+    detector = VehicleDetector(model_path=model_path, conf_threshold=effective_conf, iou_threshold=0.60, roi_zones=zones_list)
     tracker = VehicleTracker(history_length=30, only_roi=True, confirm_time=confirm_time)
     visualizer = Visualizer(draw_trajectory=False)
 
     try:
+        video_fps = float(fps) if (fps and fps > 1.0) else 30.0
         for idx, frame in stream.iter_frames(skip_frames=skip_frames):
             t0 = time.time()
 
+            # Với video cục bộ: dùng đúng thời gian thực của video (idx / video_fps)
+            # để cửa sổ PCU giữ chính xác đúng 60.0s kể cả khi AI chạy nhanh/chậm hơn FPS gốc hoặc khi Pause.
+            # Với live stream / YouTube Live: dùng đồng hồ đơn điệu time.monotonic().
+            curr_sim_ts = time.monotonic() if live_mode else (float(idx) / video_fps)
+
             raw_tracked, _ = detector.track(frame, persist=True)
             active_vehicles = tracker.update(raw_tracked, frame_idx=idx, roi_zones=zones_list, fps=fps)
-            flow_report = flow_counter.update(active_vehicles)
+            flow_report = flow_counter.update(active_vehicles, current_ts=curr_sim_ts)
             curr_fps = 1.0 / max(1e-4, time.time() - t0)
 
             for z in flow_counter.zones.values():

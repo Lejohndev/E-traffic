@@ -1,10 +1,9 @@
 """
-Router cho Frame 4 — Phân hệ Phát hiện Tai nạn & Phản hồi Khẩn cấp (Accident & SOS):
-- Lấy sự cố SOS đang kích hoạt (Emergency Action Modal + đếm ngược 15s)
-- Kích hoạt cảnh báo tai nạn từ Core / Demo (`POST /api/emergency/trigger`)
-- Nút đỏ "GỌI 115 NGAY LẬP TỨC" (`POST /api/emergency/{id}/call-115`) -> Twilio Voice TTS
-- Nút xám "HỦY BÁO ĐỘNG (Báo nhầm)" (`POST /api/emergency/{id}/cancel`)
-- Nhật ký phản hồi tự động (`GET /api/emergency/logs`) — Celery / Twilio / Telegram CSGT
+Router cho Frame 4 — Phân hệ Phát hiện Tai nạn & Cảnh báo Khẩn cấp:
+- Lấy sự cố tai nạn đang kích hoạt (`GET /api/emergency/active`)
+- Kích hoạt cảnh báo tai nạn từ Core / Demo (`POST /api/emergency/trigger`) -> tự động gửi Telegram
+- Hủy báo động / Đánh dấu đã xử lý (`POST /api/emergency/{id}/cancel`)
+- Nhật ký phản hồi tự động (`GET /api/emergency/logs`) — Celery / Telegram
 Thuộc thư mục: backend/routers/emergency.py
 """
 
@@ -16,7 +15,6 @@ from sqlalchemy.orm import Session
 
 from backend.celery_worker import (
     dispatch_async_task,
-    task_dispatch_sos_call,
     task_dispatch_telegram_alert,
 )
 from backend.database import get_db
@@ -29,10 +27,8 @@ from backend.schemas import (
 )
 from backend.services.csv_sync import to_evidence_url
 from backend.services.stream_manager import stream_manager
-from backend.services.twilio_sos import SEVERITY_LABELS
-from backend.settings import settings
 
-router = APIRouter(prefix="/api/emergency", tags=["Frame 4 — Accident & Emergency SOS"])
+router = APIRouter(prefix="/api/emergency", tags=["Frame 4 — Accident & Emergency Alerts"])
 
 
 def _serialize_incident(inc: AccidentIncident) -> AccidentIncidentOut:
@@ -43,7 +39,7 @@ def _serialize_incident(inc: AccidentIncident) -> AccidentIncidentOut:
         gps_lat=inc.gps_lat,
         gps_lng=inc.gps_lng,
         severity_level=inc.severity_level,
-        severity_label=SEVERITY_LABELS.get(inc.severity_level, f"Mức {inc.severity_level}"),
+        severity_label="Tai nạn giao thông",
         confidence=inc.confidence,
         involved_track_ids=inc.involved_track_ids,
         snapshot_url=to_evidence_url(inc.snapshot_path),
@@ -80,9 +76,10 @@ def trigger_accident_sos(
     db: Session = Depends(get_db),
 ):
     """Tạo sự cố tai nạn mới (do Core AI gửi sang hoặc nhấn test demo) & tự động gửi Telegram CSGT."""
+    resolved_location = (payload.location_name or "").strip() or stream_manager.location_name or "Chưa cập nhật địa chỉ"
     inc = AccidentIncident(
         camera_code=payload.camera_code,
-        location_name=payload.location_name,
+        location_name=resolved_location,
         gps_lat=payload.gps_lat,
         gps_lng=payload.gps_lng,
         severity_level=payload.severity_level,
@@ -90,7 +87,7 @@ def trigger_accident_sos(
         involved_track_ids=",".join(str(i) for i in payload.involved_track_ids),
         snapshot_path=payload.snapshot_path,
         status="active",
-        countdown_seconds=settings.SOS_COUNTDOWN_SECONDS,
+        countdown_seconds=0,
     )
     db.add(inc)
     db.commit()
@@ -99,15 +96,15 @@ def trigger_accident_sos(
     stream_manager.push_event(
         event_type="ACCIDENT_CONFIRMED",
         severity="danger",
-        title=f"Tai nạn Mức {inc.severity_level} · {inc.location_name}",
-        description=f"Đếm ngược {inc.countdown_seconds}s tự động gọi 115",
+        title=f"Phát hiện tai nạn · {inc.location_name}",
+        description="Đã ghi nhận tai nạn và gửi cảnh báo tới Telegram",
         camera_code=inc.camera_code,
     )
 
     if payload.auto_dispatch_telegram:
         msg = (
-            f"🚨 CẢNH BÁO TAI NẠN MỨC {inc.severity_level} tại {inc.location_name} "
-            f"(GPS: {inc.gps_lat:.4f}, {inc.gps_lng:.4f}). Đã gửi ảnh & clip 10s tới nhóm Telegram CSGT."
+            f"🚨 CẢNH BÁO TAI NẠN GIAO THÔNG tại {inc.location_name} "
+            f"(GPS: {inc.gps_lat:.4f}, {inc.gps_lng:.4f}). Đã gửi ảnh hiện trường tới Telegram."
         )
         dispatch_async_task(
             task_dispatch_telegram_alert,
@@ -119,38 +116,6 @@ def trigger_accident_sos(
         )
 
     return _serialize_incident(inc)
-
-
-@router.post("/{incident_id}/call-115", response_model=EmergencyActionResponse)
-def call_115_now(
-    incident_id: int,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-):
-    """Xử lý nút đỏ 'GỌI 115 NGAY LẬP TỨC' (hoặc khi đồng hồ đếm ngược 15s về 0)."""
-    inc = db.query(AccidentIncident).filter(AccidentIncident.id == incident_id).first()
-    if not inc:
-        raise HTTPException(status_code=404, detail="Không tìm thấy sự cố tai nạn.")
-
-    inc.status = "dispatched"
-    db.commit()
-
-    runner = dispatch_async_task(
-        task_dispatch_sos_call,
-        background_tasks,
-        inc.id,
-        inc.location_name,
-        inc.gps_lat,
-        inc.gps_lng,
-        inc.severity_level,
-    )
-
-    return EmergencyActionResponse(
-        ok=True,
-        incident_id=inc.id,
-        status=inc.status,
-        message=f"Đã kích hoạt cuộc gọi cấp cứu 115 qua Twilio Voice TTS ({runner}).",
-    )
 
 
 @router.post("/{incident_id}/cancel", response_model=EmergencyActionResponse)
@@ -188,6 +153,20 @@ def get_dispatch_logs(
     limit: int = Query(30, ge=1, le=200),
     db: Session = Depends(get_db),
 ):
-    """Lấy Nhật ký phản hồi tự động (Dispatch Log — Celery / Twilio / Telegram CSGT) trên Frame 4."""
+    """Lấy Nhật ký phản hồi tự động (Dispatch Log — Celery / Telegram) trên Frame 4, kèm ảnh hiện trường."""
     rows = db.query(DispatchLog).order_by(DispatchLog.created_at.desc(), DispatchLog.id.desc()).limit(limit).all()
-    return [DispatchLogOut.model_validate(r) for r in rows]
+    incident_ids = {r.incident_id for r in rows if r.incident_id is not None}
+    incidents_by_id = {}
+    if incident_ids:
+        inc_rows = db.query(AccidentIncident).filter(AccidentIncident.id.in_(incident_ids)).all()
+        incidents_by_id = {inc.id: inc for inc in inc_rows}
+
+    result: List[DispatchLogOut] = []
+    for r in rows:
+        item = DispatchLogOut.model_validate(r)
+        inc = incidents_by_id.get(r.incident_id) if r.incident_id is not None else None
+        if inc is not None:
+            item.snapshot_url = to_evidence_url(inc.snapshot_path)
+            item.location_name = inc.location_name
+        result.append(item)
+    return result

@@ -10,7 +10,11 @@ Chức năng:
 """
 
 import os
+import re
 from typing import Any, Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
 
 # Tắt kiểm tra kết nối mạng tới máy chủ model của PaddleX khi khởi tạo
 os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
@@ -154,92 +158,193 @@ def format_license(text: str) -> str:
     """
     Chuẩn hóa OCR thông minh áp dụng cho MỌI loại biển số Việt Nam
     (Bao gồm: Xe máy, Ô tô, Biển 4 số, Biển 5 số, Biển liên doanh...).
+    Tự động chuẩn hóa dấu phân cách (·, _, —) thành '-' sau mã tỉnh 2 số.
     """
-    license_plate_ = ""
-
-    alphanumeric_chars = [c for c in text if c.isalnum()]
+    alphanumeric_chars = [c for c in text.upper() if c.isascii() and c.isalnum()]
     total_chars = len(alphanumeric_chars)
+    if total_chars < 6:
+        return "".join(alphanumeric_chars)
 
-    char_index = 0
-
-    for char in text:
-        if not char.isalnum():
-            if char in ("-", "."):
-                license_plate_ += char
-            continue
-
+    normalized: List[str] = []
+    for idx, char in enumerate(alphanumeric_chars):
         # 4 ký tự cuối cùng của biển số Việt Nam LUÔN LUÔN là số
-        if char_index >= total_chars - 4:
-            license_plate_ += dict_char_to_int.get(char, char)
-
+        if idx >= total_chars - 4:
+            normalized.append(dict_char_to_int.get(char, char))
         # 2 ký tự đầu là Mã tỉnh (số)
-        elif char_index == 0 or char_index == 1:
-            license_plate_ += dict_char_to_int.get(char, char)
-
-        # Ký tự thứ 3 (index 2) ở biển dân sự luôn là Chữ cái (Series VD: A, B, C...)
-        elif char_index == 2:
-            license_plate_ += dict_int_to_char.get(char, char)
-
-        # Các ký tự ở giữa (index 3 đến total_chars - 5): giữ nguyên gốc của OCR
+        elif idx in (0, 1):
+            normalized.append(dict_char_to_int.get(char, char))
+        # Ký tự thứ 3 (index 2) ở biển dân sự luôn là Chữ cái (Series VD: A, B, C, G, H...)
+        elif idx == 2:
+            normalized.append(dict_int_to_char.get(char, char))
+        # Ký tự thứ 4 (index 3): giữ nguyên (xe máy có thể là số như G1/H1 hoặc chữ như AA)
+        elif idx == 3:
+            normalized.append(char)
+        # Ký tự thứ 5 trở đi (VD chữ số đầu của biển 5 số 07682): luôn là số
         else:
-            license_plate_ += char
+            normalized.append(dict_char_to_int.get(char, char))
 
-        char_index += 1
+    joined = "".join(normalized)
+    raw_stripped = text.strip().upper()
+    has_dot = "." in raw_stripped
+    has_moto_dash = bool(re.match(r"^\d{2}-", raw_stripped))
 
-    return license_plate_
+    # Định dạng chuẩn biển số Việt Nam kèm dấu chấm '.' cho biển 5 số (không dấu cách):
+    # - Xe máy 5 số (9 ký tự): 75G107682 -> 75-G1076.82
+    if re.match(r"^\d{2}[A-Z][0-9A-Z]\d{5}$", joined):
+        return f"{joined[:2]}-{joined[2:7]}.{joined[7:]}"
+    # - Phân biệt 8 ký tự: Ô tô 5 số (30A-123.45) vs Xe máy 4 số (75-H18965)
+    #   dựa vào dấu chấm '.' và vị trí dấu '-' mà OCR nhận diện được
+    if re.match(r"^\d{2}[A-Z]\d{5}$", joined):
+        if has_dot or not has_moto_dash:
+            return f"{joined[:3]}-{joined[3:6]}.{joined[6:]}"
+        return f"{joined[:2]}-{joined[2:]}"
+    # - Xe máy 4 số có 2 chữ cái series (VD: 75-AB8965)
+    if re.match(r"^\d{2}[A-Z]{2}\d{4}$", joined):
+        return f"{joined[:2]}-{joined[2:]}"
+    # - Ô tô 4 số (7 ký tự): 30A1234 -> 30A-1234
+    if re.match(r"^\d{2}[A-Z]\d{4}$", joined):
+        return f"{joined[:3]}-{joined[3:]}"
+    # Fallback giữ định dạng có dấu '-' sau mã tỉnh (và giữ dấu '.' nếu OCR phát hiện dấu chấm)
+    if has_dot and len(joined) >= 7:
+        return f"{joined[:2]}-{joined[2:-2]}.{joined[-2:]}"
+    return f"{joined[:2]}-{joined[2:]}"
 
 
-def read_license_plate(license_plate_crop) -> Tuple[Optional[str], Optional[float]]:
+def _vn_plate_rank(plate_text: str, raw_score: float) -> float:
+    """Chấm điểm ưu tiên biển số đúng chuẩn Việt Nam (tránh ưu tiên chuỗi bị cắt mất ký tự)."""
+    if not plate_text:
+        return 0.0
+    # Chuẩn hóa về dạng bỏ dấu để kiểm tra regex
+    alnum = "".join(c for c in plate_text if c.isascii() and c.isalnum())
+    if len(alnum) < 7 or len(alnum) > 9:
+        return raw_score * 0.45
+    # Biển xe máy 5 số (9 ký tự): 75G107682
+    if re.match(r"^\d{2}[A-Z][0-9A-Z]\d{5}$", alnum):
+        return raw_score * 1.25
+    # Biển xe máy 4 số (8 ký tự): 75H18965 hoặc ô tô 5 số: 30A12345
+    if re.match(r"^\d{2}[A-Z][0-9A-Z]\d{4}$", alnum) or re.match(r"^\d{2}[A-Z]\d{5}$", alnum):
+        return raw_score * 1.15
+    # Biển ô tô 4 số (7 ký tự): 30A1234
+    if re.match(r"^\d{2}[A-Z]\d{4}$", alnum):
+        return raw_score * 0.95
+    return raw_score * 0.65
+
+
+def _refine_zero_eight_on_strip(strip: np.ndarray, rec_text: str) -> str:
     """
-    Hàm đọc biển số sử dụng kỹ thuật 'Đường xích đạo' (Absolute Midline Split).
-    Chia dòng chính xác cho biển số Việt Nam 2 dòng (xe máy, ô tô biển vuông) và 1 dòng (biển dài).
+    Hậu kiểm hình học phân biệt chính xác số '8' bị OCR đọc nhầm thành '0' trên dải số mờ/nhỏ:
+    - Số '0' thật: lòng giữa rỗng (tâm sáng hơn hoặc ngang phần trên/dưới, center_drop <= 0, ink_mid thấp).
+    - Số '8' thật: có thanh ngang tối cắt giữa 2 lỗ sáng trên & dưới (ink_mid >= 0.52 và center_drop >= +10.0).
+    Chỉ kích hoạt khi số vùng ký tự tách được khớp 1-1 với số chữ số trong `rec_text`.
     """
-    if license_plate_crop is None or license_plate_crop.size == 0:
-        return None, None
+    if strip is None or strip.size == 0 or "0" not in rec_text:
+        return rec_text
 
-    # 1. Lấy chiều cao (H) và chiều rộng (W) của khung ảnh biển số
-    H, W = license_plate_crop.shape[:2]
+    digit_positions = [i for i, ch in enumerate(rec_text) if ch.isdigit()]
+    if not digit_positions:
+        return rec_text
+
+    try:
+        gray = cv2.cvtColor(strip, cv2.COLOR_BGR2GRAY) if strip.ndim == 3 else strip
+        sh, sw = gray.shape[:2]
+        if sh < 8 or sw < 16:
+            return rec_text
+        sc = max(3.0, 96.0 / float(sh))
+        up = cv2.resize(gray, None, fx=sc, fy=sc, interpolation=cv2.INTER_CUBIC)
+        _, bw = cv2.threshold(up, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        n_lbl, _, stats, _ = cv2.connectedComponentsWithStats(bw)
+        bh, bww = bw.shape
+
+        comps = []
+        for i in range(1, n_lbl):
+            x, y, w, h, _ = stats[i]
+            if h >= bh * 0.45 and bww * 0.06 <= w <= bww * 0.34:
+                comps.append((int(x), int(y), int(w), int(h)))
+        comps.sort(key=lambda c: c[0])
+
+        if len(comps) != len(digit_positions):
+            return rec_text
+
+        chars = list(rec_text)
+        for comp_idx, str_idx in enumerate(digit_positions):
+            if chars[str_idx] != "0":
+                continue
+            x, y, w, h = comps[comp_idx]
+            patch_g = up[y : y + h, x : x + w]
+            patch_b = bw[y : y + h, x : x + w]
+            mid_b = patch_b[int(h * 0.38) : int(h * 0.62), int(w * 0.28) : int(w * 0.72)]
+            mid_g = patch_g[int(h * 0.38) : int(h * 0.62), int(w * 0.28) : int(w * 0.72)]
+            top_g = patch_g[int(h * 0.18) : int(h * 0.38), int(w * 0.28) : int(w * 0.72)]
+            bot_g = patch_g[int(h * 0.62) : int(h * 0.82), int(w * 0.28) : int(w * 0.72)]
+            if mid_b.size == 0 or top_g.size == 0 or bot_g.size == 0:
+                continue
+            ink_mid = float(mid_b.mean()) / 255.0
+            hole_mean = 0.5 * (float(top_g.mean()) + float(bot_g.mean()))
+            center_drop = hole_mean - float(mid_g.mean())
+            if ink_mid >= 0.52 and center_drop >= 10.0:
+                chars[str_idx] = "8"
+        return "".join(chars)
+    except Exception:
+        return rec_text
+
+
+def _direct_rec_strips(ocr: PaddleOCR, strips: List[np.ndarray]) -> Optional[List[Tuple[str, float]]]:
+    """
+    Gọi trực tiếp TextRecognition (bỏ qua DBNet det) trên từng dải dòng biển số đã cắt.
+    Khắc phục triệt để lỗi DBNet cắt mất ký tự mép (0, 1) hoặc gộp 2 dòng thành chữ Hán ('图', '品').
+    """
+    rec_model = getattr(getattr(ocr, "paddlex_pipeline", None), "text_rec_model", None)
+    if rec_model is None:
+        return None
+    prepared = []
+    for st in strips:
+        if st is None or st.size == 0:
+            return None
+        sh, sw = st.shape[:2]
+        if sh < 4 or sw < 8:
+            return None
+        sc = max(2.0, 48.0 / float(sh))
+        up = cv2.resize(st, None, fx=sc, fy=sc, interpolation=cv2.INTER_CUBIC)
+        prepared.append(up)
+    try:
+        outs = list(rec_model.predict(prepared))
+        results: List[Tuple[str, float]] = []
+        for st, o in zip(strips, outs):
+            raw_t = str(o.get("rec_text", "")).upper()
+            refined_t = _refine_zero_eight_on_strip(st, raw_t)
+            results.append((refined_t, float(o.get("rec_score", 0.0))))
+        return results
+    except Exception:
+        return None
+
+
+def _ocr_det_rec_fallback(ocr: PaddleOCR, plate_img: np.ndarray) -> Tuple[Optional[str], float]:
+    """Fallback dùng full det+rec trên ảnh đã phóng đại + viền trắng chống cắt ký tự mép."""
+    H, W = plate_img.shape[:2]
     if H == 0 or W == 0:
-        return None, None
-    aspect_ratio = W / float(H)
+        return None, 0.0
+    scale = max(2.0, 180.0 / float(H)) if H < 180 else 1.0
+    up = cv2.resize(plate_img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC) if scale > 1.0 else plate_img
+    pad = cv2.copyMakeBorder(up, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=(240, 240, 240))
+    pH, pW = pad.shape[:2]
+    aspect_ratio = pW / float(pH)
 
-    ocr = get_ocr_engine()
-    result = ocr.ocr(license_plate_crop)
-
+    result = ocr.ocr(pad)
     if not result or not result[0]:
-        return None, None
+        return None, 0.0
 
     res = result[0]
     detections = []
-
-    # 2. Bóc tách dữ liệu từ PaddleX / PaddleOCR
     if hasattr(res, "rec_texts") or (isinstance(res, dict) and "rec_texts" in res):
-        texts = (
-            getattr(res, "rec_texts", [])
-            if hasattr(res, "rec_texts")
-            else res.get("rec_texts", [])
-        )
-        scores = (
-            getattr(res, "rec_scores", [])
-            if hasattr(res, "rec_scores")
-            else res.get("rec_scores", [])
-        )
-        polys = (
-            getattr(res, "dt_polys", [])
-            if hasattr(res, "dt_polys")
-            else res.get("dt_polys", [])
-        )
-
+        texts = getattr(res, "rec_texts", []) if hasattr(res, "rec_texts") else res.get("rec_texts", [])
+        scores = getattr(res, "rec_scores", []) if hasattr(res, "rec_scores") else res.get("rec_scores", [])
+        polys = getattr(res, "dt_polys", []) if hasattr(res, "dt_polys") else res.get("dt_polys", [])
         for i in range(len(texts)):
             poly = polys[i] if i < len(polys) else [[0, 0], [0, 0], [0, 0], [0, 0]]
             detections.append((poly, (texts[i], scores[i])))
     elif isinstance(res, list):
         detections = res
 
-    if not detections:
-        return None, None
-
-    # 3. Tính toán Tọa độ Tâm (cx, cy)
     parsed_boxes = []
     for det in detections:
         try:
@@ -249,67 +354,113 @@ def read_license_plate(license_plate_crop) -> Tuple[Optional[str], Optional[floa
             text, score = det[1]
             if hasattr(poly, "tolist"):
                 poly = poly.tolist()
-
             ys = [pt[1] for pt in poly]
             xs = [pt[0] for pt in poly]
-            cy = sum(ys) / len(ys)
-            cx = sum(xs) / len(xs)
-
             parsed_boxes.append({
                 "text": str(text).upper(),
                 "score": float(score),
-                "cx": cx,
-                "cy": cy,
+                "cx": sum(xs) / len(xs),
+                "cy": sum(ys) / len(ys),
             })
         except Exception:
             continue
 
     if not parsed_boxes:
-        return None, None
+        return None, 0.0
 
-    # 4. THUẬT TOÁN ĐƯỜNG XÍCH ĐẠO (Midline Split)
-    # Tỷ lệ Rộng/Cao < 2.5 là biển 2 dòng (Xe máy hoặc Ô tô biển vuông)
-    if aspect_ratio < 2.5:
-        row1 = []
-        row2 = []
-        for box in parsed_boxes:
-            if box["cy"] < (H / 2.0):
-                row1.append(box)
-            else:
-                row2.append(box)
-
-        # Sắp xếp các ký tự trong mỗi dòng từ Trái qua Phải
+    if aspect_ratio < 2.3:
+        row1 = [b for b in parsed_boxes if b["cy"] < (pH / 2.0)]
+        row2 = [b for b in parsed_boxes if b["cy"] >= (pH / 2.0)]
         row1.sort(key=lambda x: x["cx"])
         row2.sort(key=lambda x: x["cx"])
-
-        # Ghép Dòng 1 trước, Dòng 2 sau
-        final_sorted_boxes = row1 + row2
+        r1_text = "".join(b["text"] for b in row1)
+        r2_text = "".join(b["text"] for b in row2)
+        if r2_text and "0" in r2_text:
+            m_y = min(int(H * 0.10), 10) if H >= 44 else 0
+            m_x = min(int(W * 0.10), 10) if W >= 44 else 0
+            inner_fb = plate_img[m_y : H - m_y, m_x : W - m_x]
+            if inner_fb.size > 0:
+                bot_fb = inner_fb[int(inner_fb.shape[0] * 0.46) :, :]
+                r2_text = _refine_zero_eight_on_strip(bot_fb, r2_text)
+        full_text = r1_text + r2_text
+        final_sorted = row1 + row2
     else:
-        # Biển dài 1 dòng xếp từ Trái qua Phải
         parsed_boxes.sort(key=lambda x: x["cx"])
-        final_sorted_boxes = parsed_boxes
+        final_sorted = parsed_boxes
+        full_text = "".join(b["text"] for b in final_sorted)
+        if full_text and "0" in full_text:
+            full_text = _refine_zero_eight_on_strip(plate_img, full_text)
 
-    # 5. Tổng hợp chuỗi ký tự
-    full_text = ""
-    score_sum = 0.0
-    for b in final_sorted_boxes:
-        full_text += b["text"]
-        score_sum += b["score"]
-
-    total_detections = len(final_sorted_boxes)
-    if total_detections == 0:
-        return None, None
-
-    avg_score = score_sum / total_detections
-    clean_text = full_text.replace(" ", "").replace(".", "")
-
-    print(f"   -> [PaddleOCR Absolute] Read: '{clean_text}' (Score: {avg_score:.2f})")
-
-    # 6. Ép chuẩn Format biển số Việt Nam
+    avg_score = sum(b["score"] for b in final_sorted) / len(final_sorted)
+    clean_text = "".join(c for c in full_text if c.isascii() and (c.isalnum() or c in "-."))
     if license_complies_format(clean_text):
         return format_license(clean_text), avg_score
+    return None, 0.0
 
-    return None, None
+
+def read_license_plate(license_plate_crop) -> Tuple[Optional[str], Optional[float]]:
+    """
+    Đọc biển số Việt Nam (1 dòng & 2 dòng) độ chính xác cao:
+    1. Ưu tiên nhận diện trực tiếp từng dòng bằng TextRecognition (bỏ qua DBNet) trên vùng lõi biển số
+       để không bị cắt mất số mép (0, 1) và không bị nhận nhầm 2 dòng thành chữ Hán.
+    2. Chạy bổ sung nhánh det+rec có viền trắng (180px) khi điểm chưa cao hoặc thiếu ký tự,
+       sau đó chọn kết quả có điểm chuẩn biển số Việt Nam (`_vn_plate_rank`) cao nhất.
+    """
+    if license_plate_crop is None or license_plate_crop.size == 0:
+        return None, None
+
+    H, W = license_plate_crop.shape[:2]
+    if H < 12 or W < 16:
+        return None, None
+    aspect_ratio = W / float(H)
+
+    ocr = get_ocr_engine()
+    candidates: List[Tuple[str, float]] = []
+
+    # Nhánh 1: Cắt bỏ viền tối dư xung quanh biển số và đọc trực tiếp bằng TextRec (nhanh & chính xác cao)
+    m_y = min(int(H * 0.10), 10) if H >= 44 else 0
+    m_x = min(int(W * 0.10), 10) if W >= 44 else 0
+    inner = license_plate_crop[m_y : H - m_y, m_x : W - m_x]
+    ih, iw = inner.shape[:2]
+
+    if ih >= 16 and iw >= 16:
+        if aspect_ratio < 2.2:
+            top = inner[0 : int(ih * 0.54), :]
+            bot = inner[int(ih * 0.46) : ih, :]
+            rec_out = _direct_rec_strips(ocr, [top, bot])
+            if rec_out and len(rec_out) == 2:
+                (t1, s1), (t2, s2) = rec_out
+                raw_comb = (t1 + t2).replace(" ", "")
+                clean_comb = "".join(c for c in raw_comb if c.isascii() and (c.isalnum() or c in "-."))
+                avg_s = (s1 + s2) / 2.0
+                if license_complies_format(clean_comb):
+                    candidates.append((format_license(clean_comb), avg_s))
+        else:
+            rec_out = _direct_rec_strips(ocr, [inner])
+            if rec_out and len(rec_out) == 1:
+                t1, s1 = rec_out[0]
+                clean_comb = "".join(c for c in t1 if c.isascii() and (c.isalnum() or c in "-."))
+                if license_complies_format(clean_comb):
+                    candidates.append((format_license(clean_comb), s1))
+
+    # Nhánh 2: Nếu nhánh 1 chưa đạt điểm hoàn hảo (>= 0.92 và đủ >= 8 ký tự), chạy thêm det+rec có viền trắng
+    best_so_far = max(candidates, key=lambda c: _vn_plate_rank(c[0], c[1])) if candidates else None
+    need_fallback = (
+        best_so_far is None
+        or best_so_far[1] < 0.90
+        or len("".join(ch for ch in best_so_far[0] if ch.isalnum())) < 8
+    )
+    if need_fallback:
+        fb_text, fb_score = _ocr_det_rec_fallback(ocr, license_plate_crop)
+        if fb_text:
+            candidates.append((fb_text, fb_score))
+
+    if not candidates:
+        return None, None
+
+    best_plate, best_score = max(candidates, key=lambda c: _vn_plate_rank(c[0], c[1]))
+    print(f"   -> [PaddleOCR VN] Read: '{best_plate}' (Score: {best_score:.2f})")
+    return best_plate, best_score
 
 
 def get_car(license_plate: List[float], vehicle_track_ids) -> Tuple[float, float, float, float, Any]:

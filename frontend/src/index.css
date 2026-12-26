@@ -7,17 +7,19 @@
 
 :root {
   color-scheme: dark;
-  --bg-canvas: #050507;
-  --bg-sidebar: #0a0a0e;
-  --bg-surface: #111116;
-  --bg-elevated: #18181f;
-  --border-subtle: #24242e;
-  --border-bright: #343442;
-  --neon-yellow: #e1ff25;
-  --electric-blue: #042aff;
-  --neon-pink: #ff64da;
-  --cyan-hud: #00e5ff;
-  --danger-red: #ff2e54;
+  --bg-canvas: #09090b;
+  --bg-sidebar: #0d0d10;
+  --bg-surface: #121216;
+  --bg-elevated: #1a1a21;
+  --border-subtle: #222228;
+  --border-bright: #32323c;
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --semantic-success: #10b981;
+  --semantic-warning: #f59e0b;
+  --semantic-danger: #ef4444;
+  --semantic-info: #3b82f6;
 }
 
 body {
@@ -45,4 +47,260 @@ body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #3a3a4a;
+}
+
+/* Smooth infinite marquee slider (right -> left) */
+@keyframes marquee-rtl {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-marquee-rtl {
+  display: flex;
+  width: max-content;
+  animation: marquee-rtl 26s linear infinite;
+}
+
+.animate-marquee-rtl:hover {
+  animation-play-state: paused;
+}
+
+/* =====================================================================
+   DASHBOARD LIGHT THEME — Architectural Monochrome Light (Linear / Vercel)
+   Dark theme remains 100% untouched; Light theme activates on [data-theme="light"]
+   while preserving live video stages ([data-keep-dark="true"]).
+   ===================================================================== */
+
+.dashboard-root[data-theme="light"] {
+  color-scheme: light;
+  background-color: #f4f5f7 !important;
+  color: #09090b !important;
+}
+
+/* Light theme custom scrollbar */
+.dashboard-root[data-theme="light"] ::-webkit-scrollbar-track {
+  background: #f4f5f7;
+}
+.dashboard-root[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+}
+.dashboard-root[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Brand logo invert so white mark turns crisp obsidian on light sidebar */
+.dashboard-root[data-theme="light"] .brand-logo-mark {
+  filter: invert(1) brightness(0.15);
+}
+
+/* 1. Canvas & Sidebar & Card Surfaces */
+.dashboard-root[data-theme="light"] aside {
+  background-color: #ffffff !important;
+  border-color: #e4e4e7 !important;
+  box-shadow: 1px 0 12px rgba(9, 9, 11, 0.03);
+}
+
+.dashboard-root[data-theme="light"] .bg-\[\#09090B\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  background-color: #f4f5f7 !important;
+}
+
+.dashboard-root[data-theme="light"] .bg-\[\#121216\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#14141B\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  background-color: #ffffff !important;
+  box-shadow: 0 1px 3px rgba(9, 9, 11, 0.04), 0 1px 2px rgba(9, 9, 11, 0.02);
+}
+
+.dashboard-root[data-theme="light"] .bg-\[\#0D0D10\]:not(aside):not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#0E0E13\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#0A0A0E\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#111116\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#09090D\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#050507\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  background-color: #f8f9fb !important;
+}
+
+.dashboard-root[data-theme="light"] .bg-\[\#18181E\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#18181E\]\/60:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#18181F\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#18181F\]\/70:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#181822\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#1C1C22\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#1C1C24\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#202028\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#24242E\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  background-color: #f1f2f6 !important;
+}
+
+.dashboard-root[data-theme="light"] .bg-\[\#27272A\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  background-color: #d4d4d8 !important;
+}
+
+.dashboard-root[data-theme="light"] .bg-white\/\[0\.02\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-white\/\[0\.04\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-white\/\[0\.05\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-white\/5:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-white\/\[0\.06\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-white\/\[0\.08\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-white\/10:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-white\/15:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  background-color: #f1f2f6 !important;
+}
+
+/* Hover states for secondary light buttons */
+.dashboard-root[data-theme="light"] .hover\:bg-\[\#1C1C24\]:hover:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .hover\:bg-\[\#22222A\]:hover:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .hover\:bg-\[\#26262E\]:hover:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .hover\:bg-white\/5:hover:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .hover\:bg-white\/\[0\.04\]:hover:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .hover\:bg-white\/\[0\.08\]:hover:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .hover\:bg-white\/10:hover:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .hover\:bg-white\/15:hover:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  background-color: #e4e6ec !important;
+}
+
+/* Primary CTA Buttons & Active Pills: Invert White -> Obsidian Black */
+.dashboard-root[data-theme="light"] .bg-white:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .bg-\[\#F4F4F5\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  background-color: #111116 !important;
+  color: #ffffff !important;
+}
+.dashboard-root[data-theme="light"] .bg-white:not([data-keep-dark="true"]):not([data-keep-dark="true"] *):hover,
+.dashboard-root[data-theme="light"] .bg-\[\#F4F4F5\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *):hover {
+  background-color: #27272a !important;
+}
+/* Switch thumb inside toggle button (bg-[#09090B] inside bg-[#F4F4F5]) -> crisp white */
+.dashboard-root[data-theme="light"] .bg-\[\#F4F4F5\] > .bg-\[\#09090B\] {
+  background-color: #ffffff !important;
+}
+
+/* Modal Backdrop stays translucent charcoal (softer than pitch black) */
+.dashboard-root[data-theme="light"] .bg-black\/75,
+.dashboard-root[data-theme="light"] .bg-black\/80,
+.dashboard-root[data-theme="light"] .bg-black\/70 {
+  background-color: rgba(15, 23, 42, 0.42) !important;
+}
+
+/* 2. Borders */
+.dashboard-root[data-theme="light"] .border-white\/\[0\.06\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-white\/\[0\.08\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-white\/\[0\.10\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-\[\#24242E\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-\[\#2A2A36\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  border-color: #e4e4e7 !important;
+}
+
+.dashboard-root[data-theme="light"] .border-white\/\[0\.12\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-white\/\[0\.15\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-white\/15:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-white\/20:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-white\/22:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-\[\#343442\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  border-color: #d4d4d8 !important;
+}
+
+.dashboard-root[data-theme="light"] .border-white\/35:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-white\/40:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-white\/45:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-white\/50:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .border-white\/60:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  border-color: #71717a !important;
+}
+
+/* 3. Typography */
+.dashboard-root[data-theme="light"] .text-white:not([data-keep-dark="true"]):not([data-keep-dark="true"] *):not(.bg-red-600):not(.bg-red-500):not(.bg-emerald-500):not(.bg-amber-600):not(.bg-white):not(.bg-\[\#F4F4F5\]),
+.dashboard-root[data-theme="light"] .text-\[\#FAFAFA\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-\[\#F4F4F5\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-\[\#E4E4E7\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-white\/80:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  color: #09090b !important;
+}
+
+.dashboard-root[data-theme="light"] .text-\[\#D4D4D8\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  color: #27272a !important;
+}
+
+.dashboard-root[data-theme="light"] .text-\[\#A1A1AA\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  color: #52525b !important;
+}
+
+.dashboard-root[data-theme="light"] .text-\[\#71717A\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  color: #71717a !important;
+}
+
+.dashboard-root[data-theme="light"] .hover\:text-white:hover:not([data-keep-dark="true"]):not([data-keep-dark="true"] *):not(.bg-red-600):not(.bg-white):not(.bg-\[\#F4F4F5\]) {
+  color: #09090b !important;
+}
+
+/* Keep icons/text white inside inverted primary dark buttons */
+.dashboard-root[data-theme="light"] .bg-white *,
+.dashboard-root[data-theme="light"] .bg-\[\#F4F4F5\] * {
+  color: inherit;
+}
+
+/* 4. Semantic Status Tints & High-Contrast Text */
+.dashboard-root[data-theme="light"] .bg-\[\#191113\],
+.dashboard-root[data-theme="light"] .bg-\[\#1C1214\],
+.dashboard-root[data-theme="light"] .bg-\[\#2C1618\],
+.dashboard-root[data-theme="light"] .bg-red-950\/90 {
+  background-color: #fef2f2 !important;
+  border-color: #fecaca !important;
+}
+
+.dashboard-root[data-theme="light"] .bg-\[\#1B1810\],
+.dashboard-root[data-theme="light"] .bg-\[\#2C2414\] {
+  background-color: #fffbeb !important;
+  border-color: #fde68a !important;
+}
+
+.dashboard-root[data-theme="light"] .bg-\[\#122920\] {
+  background-color: #ecfdf5 !important;
+  border-color: #a7f3d0 !important;
+}
+
+.dashboard-root[data-theme="light"] .text-emerald-300:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-emerald-400:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-\[\#34D399\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  color: #047857 !important;
+}
+
+.dashboard-root[data-theme="light"] .text-amber-200:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-amber-300:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-amber-400:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-amber-100\/75:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  color: #b45309 !important;
+}
+
+.dashboard-root[data-theme="light"] .text-red-200:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-red-200\/80:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-red-300:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-red-400:not([data-keep-dark="true"]):not([data-keep-dark="true"] *),
+.dashboard-root[data-theme="light"] .text-\[\#FF8DA1\]:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  color: #b91c1c !important;
+}
+
+.dashboard-root[data-theme="light"] .text-blue-300:not([data-keep-dark="true"]):not([data-keep-dark="true"] *) {
+  color: #1d4ed8 !important;
+}
+
+/* Native select options readable in light theme */
+.dashboard-root[data-theme="light"] select,
+.dashboard-root[data-theme="light"] option,
+.dashboard-root[data-theme="light"] optgroup {
+  background-color: #ffffff;
+  color: #09090b;
+}
+
+/* Occupancy SVG Gauge readability in light theme */
+.dashboard-root[data-theme="light"] .occupancy-gauge-pct {
+  fill: #09090b !important;
+}
+.dashboard-root[data-theme="light"] .occupancy-gauge-sub {
+  fill: #52525b !important;
+}
+.dashboard-root[data-theme="light"] .occupancy-gauge-track {
+  stroke: #e4e4e7 !important;
 }

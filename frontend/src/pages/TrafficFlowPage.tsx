@@ -28,10 +28,10 @@ export function TrafficFlowPage({
   onDrawRoi,
 }: TrafficFlowPageProps) {
   const [flow, setFlow] = useState<TrafficFlowSummary | null>(null);
-  const [mediumThresh, setMediumThresh] = useState<number>(20);
-  const [heavyThresh, setHeavyThresh] = useState<number>(30);
+  const [mediumThresh, setMediumThresh] = useState<number>(30);
+  const [heavyThresh, setHeavyThresh] = useState<number>(60);
   const [windowSec, setWindowSec] = useState<number>(60);
-  const [confirmHoldSec, setConfirmHoldSec] = useState<number>(0.5);
+  const [confirmHoldSec, setConfirmHoldSec] = useState<number>(1.0);
   const [pcuWeights, setPcuWeights] = useState<PCUWeights>(DEFAULT_PCU_WEIGHTS);
   const [threshSynced, setThreshSynced] = useState(false);
   const [syncState, setSyncState] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -50,7 +50,7 @@ export function TrafficFlowPage({
           setMediumThresh(res.medium_threshold);
           setHeavyThresh(res.heavy_threshold);
           setWindowSec(res.window_seconds ?? 60);
-          setConfirmHoldSec(res.confirm_hold_seconds ?? 0.5);
+          setConfirmHoldSec(res.confirm_hold_seconds ?? 1.0);
           if (res.pcu_weights) setPcuWeights(res.pcu_weights);
           setThreshSynced(true);
         }
@@ -100,16 +100,16 @@ export function TrafficFlowPage({
   }, []);
 
   const handleResetDefaults = () => {
-    setMediumThresh(20);
-    setHeavyThresh(30);
+    setMediumThresh(30);
+    setHeavyThresh(60);
     setWindowSec(60);
-    setConfirmHoldSec(0.5);
+    setConfirmHoldSec(1.0);
     setPcuWeights(DEFAULT_PCU_WEIGHTS);
     pushLiveConfig({
-      medium: 20,
-      heavy: 30,
+      medium: 30,
+      heavy: 60,
       win: 60,
-      hold: 0.5,
+      hold: 1.0,
       weights: DEFAULT_PCU_WEIGHTS,
     });
   };
@@ -153,12 +153,12 @@ export function TrafficFlowPage({
   const dashOffset = arcLen - (arcLen * Math.min(100, Math.max(0, occ))) / 100;
 
   const badgeStyle = !isLiveFlow
-    ? "border-white/20 bg-white/10 text-[#A1A1AA]"
+    ? "border-white/[0.12] bg-white/[0.05] text-[#A1A1AA]"
     : densityLevel === "HEAVY"
-      ? "border-[#FF2E54]/60 bg-[#FF2E54]/20 text-[#FF8DA1]"
+      ? "border-red-500/35 bg-red-500/12 text-red-300"
       : densityLevel === "MODERATE"
-        ? "border-[#E1FF25]/60 bg-[#E1FF25]/15 text-[#E1FF25]"
-        : "border-[#10B981]/60 bg-[#10B981]/15 text-[#34D399]";
+        ? "border-amber-500/35 bg-amber-500/12 text-amber-300"
+        : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
 
   const handleReroute = async (laneTarget?: string, level: "HEAVY" | "MODERATE" = "HEAVY") => {
     setSending(true);
@@ -179,87 +179,8 @@ export function TrafficFlowPage({
 
   return (
     <div className="grid h-full min-h-0 grid-cols-1 gap-4 lg:grid-cols-12">
-      {/* Left 65% (8 cols): Video with On-Screen Congestion Alert Overlay */}
-      <div className="flex min-h-[460px] flex-col gap-3 lg:col-span-8">
-        {/* Cảnh báo RIÊNG THEO TỪNG LÀN — hỗ trợ cả 2 ngưỡng: Mật độ xe cực kì cao (đỏ) & Mật độ xe cao (vàng) */}
-        {isLiveFlow && (congestedLanes.length > 0 || highDensityLanes.length > 0) && (
-          <div className="space-y-2">
-            {congestedLanes.map((lane) => (
-              <div
-                key={lane.zone_id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-[#FF2E54] bg-gradient-to-r from-[#3D081C] via-[#260A12] to-[#111116] px-4 py-2.5 shadow-lg shadow-[#FF2E54]/25"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="flex h-8 w-8 shrink-0 animate-pulse items-center justify-center rounded-full bg-[#FF2E54] text-white">
-                    <AlertTriangle className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-white">
-                        CẢNH BÁO MẬT ĐỘ XE CỰC KÌ CAO · {lane.name}
-                      </span>
-                      <span className="rounded-full bg-[#FF2E54] px-2 py-0.5 font-mono text-[10px] font-bold text-white">
-                        {(lane.pcu_score ?? 0).toFixed(1)} / {heavyThresh} PCU
-                      </span>
-                      <span className="rounded-full border border-white/20 bg-black/40 px-2 py-0.5 font-mono text-[10px] text-[#E1FF25]">
-                        {lane.window_total ?? lane.active_occupancy} xe ({windowLabel})
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-[#FFD0D9]">
-                      {lane.congestion_reason || "Trọng số quy đổi vượt ngưỡng mật độ xe cực kì cao"} — Đề xuất điều tiết / phân luồng {lane.name}.
-                    </div>
-                  </div>
-                </div>
-                <button
-                  onClick={() => handleReroute(lane.name, "HEAVY")}
-                  disabled={sending}
-                  className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-bold text-[#09090B] transition hover:bg-white/90 disabled:opacity-50"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  Phân luồng {lane.name}
-                </button>
-              </div>
-            ))}
-
-            {highDensityLanes.map((lane) => (
-              <div
-                key={lane.zone_id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-[#E1FF25]/80 bg-gradient-to-r from-[#2E2A08] via-[#1E1C0A] to-[#111116] px-4 py-2.5 shadow-lg shadow-[#E1FF25]/15"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#E1FF25] text-[#09090B]">
-                    <AlertTriangle className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#E1FF25]">
-                        THÔNG BÁO MẬT ĐỘ XE CAO · {lane.name}
-                      </span>
-                      <span className="rounded-full bg-[#E1FF25] px-2 py-0.5 font-mono text-[10px] font-bold text-[#09090B]">
-                        {(lane.pcu_score ?? 0).toFixed(1)} / {mediumThresh} PCU
-                      </span>
-                      <span className="rounded-full border border-white/20 bg-black/40 px-2 py-0.5 font-mono text-[10px] text-white">
-                        {lane.window_total ?? lane.active_occupancy} xe ({windowLabel})
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-[#F5F5C6]">
-                      {lane.congestion_reason || "Lưu lượng phương tiện đang tăng cao"} — Cần theo dõi sát {lane.name} trước khi vượt ngưỡng cực kì cao ({heavyThresh} PCU).
-                    </div>
-                  </div>
-                </div>
-                <button
-                  onClick={() => handleReroute(lane.name, "MODERATE")}
-                  disabled={sending}
-                  className="flex items-center gap-1.5 rounded-lg border border-[#E1FF25]/60 bg-[#E1FF25]/15 px-3 py-1.5 text-[11px] font-bold text-[#E1FF25] transition hover:bg-[#E1FF25]/25 disabled:opacity-50"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  Cảnh báo {lane.name}
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
+      {/* Left 65% (8 cols): Video cố định toàn bộ chiều cao — KHÔNG bị co/crop khi bật tắt cảnh báo */}
+      <div className="flex min-h-[460px] flex-col lg:col-span-8">
         <div className="min-h-0 flex-1">
           <VideoFeed
             title={`Phân tích lưu lượng xe theo làn — Cửa sổ ${windowLabel}`}
@@ -278,14 +199,14 @@ export function TrafficFlowPage({
               isLiveFlow && (congestedLanes.length > 0 || highDensityLanes.length > 0) ? (
                 <div className="flex flex-col items-end gap-1.5">
                   {congestedLanes.length > 0 && (
-                    <div className="flex animate-pulse items-center gap-2 rounded-xl border border-[#FF2E54] bg-[#FF2E54]/90 px-3 py-1.5 font-mono text-[11px] font-bold text-white shadow-lg shadow-[#FF2E54]/40 backdrop-blur-sm">
-                      <AlertTriangle className="h-3.5 w-3.5" />
+                    <div className="flex items-center gap-2 rounded-lg border border-red-500/50 bg-red-950/90 px-3 py-1.5 font-mono text-[11px] font-semibold text-red-200 backdrop-blur-sm">
+                      <AlertTriangle className="h-3.5 w-3.5 text-red-400" />
                       <span>MẬT ĐỘ CỰC KÌ CAO: {congestedLanes.map((l) => l.name).join(", ")}</span>
                     </div>
                   )}
                   {highDensityLanes.length > 0 && (
-                    <div className="flex items-center gap-2 rounded-xl border border-[#E1FF25] bg-[#1A1907]/90 px-3 py-1.5 font-mono text-[11px] font-bold text-[#E1FF25] shadow-lg shadow-[#E1FF25]/25 backdrop-blur-sm">
-                      <AlertTriangle className="h-3.5 w-3.5" />
+                    <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-[#1B170D]/90 px-3 py-1.5 font-mono text-[11px] font-semibold text-amber-200 backdrop-blur-sm">
+                      <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
                       <span>MẬT ĐỘ XE CAO: {highDensityLanes.map((l) => l.name).join(", ")}</span>
                     </div>
                   )}
@@ -294,19 +215,84 @@ export function TrafficFlowPage({
             }
             bottomLeftOverlay={
               <div className="flex flex-wrap items-center gap-3">
-                <span className="text-[#10B981]">● Thông thoáng (&lt;{mediumThresh} PCU)</span>
-                <span className="text-[#E1FF25]">
+                <span className="text-emerald-400">● Thông thoáng (&lt;{mediumThresh} PCU)</span>
+                <span className="text-amber-300">
                   ● Mật độ xe cao ({mediumThresh}–{heavyThresh - 1} PCU)
                 </span>
-                <span className="text-[#FF2E54]">● Mật độ xe cực kì cao (≥{heavyThresh} PCU)</span>
+                <span className="text-red-400">● Mật độ xe cực kì cao (≥{heavyThresh} PCU)</span>
               </div>
             }
           />
         </div>
       </div>
 
-      {/* Right 35% (4 cols): Occupancy Gauge + Density Determination + Alert Banner + Line Chart */}
+      {/* Right 35% (4 cols): Per-Lane Alerts + Occupancy Gauge + Controls + Line Chart */}
       <div className="flex flex-col gap-3.5 overflow-y-auto pr-0.5 lg:col-span-4">
+        {/* Cảnh báo RIÊNG THEO TỪNG LÀN — đặt ở cột phải để KHÔNG làm co/crop khung hình video bên trái */}
+        {isLiveFlow && (congestedLanes.length > 0 || highDensityLanes.length > 0) && (
+          <div className="space-y-2">
+            {congestedLanes.map((lane) => (
+              <div
+                key={lane.zone_id}
+                className="rounded-xl border border-red-500/40 bg-[#1C1214] p-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+                    <span className="text-[11px] font-bold uppercase text-white">
+                      MẬT ĐỘ CỰC KÌ CAO · {lane.name}
+                    </span>
+                  </div>
+                  <span className="shrink-0 rounded-md bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-red-300">
+                    {(lane.pcu_score ?? 0).toFixed(1)}/{heavyThresh} PCU
+                  </span>
+                </div>
+                <div className="mt-1 text-[11px] text-red-200/80">
+                  {lane.congestion_reason || `Vượt ngưỡng cực kì cao (${lane.window_total ?? lane.active_occupancy} xe/${windowLabel})`}
+                </div>
+                <button
+                  onClick={() => handleReroute(lane.name, "HEAVY")}
+                  disabled={sending}
+                  className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#F4F4F5] py-1.5 text-[11px] font-semibold text-[#09090B] transition hover:bg-white disabled:opacity-50"
+                >
+                  <Send className="h-3 w-3" />
+                  Phân luồng {lane.name}
+                </button>
+              </div>
+            ))}
+
+            {highDensityLanes.map((lane) => (
+              <div
+                key={lane.zone_id}
+                className="rounded-xl border border-amber-500/35 bg-[#1B1810] p-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                    <span className="text-[11px] font-bold uppercase text-amber-200">
+                      MẬT ĐỘ XE CAO · {lane.name}
+                    </span>
+                  </div>
+                  <span className="shrink-0 rounded-md bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+                    {(lane.pcu_score ?? 0).toFixed(1)}/{mediumThresh} PCU
+                  </span>
+                </div>
+                <div className="mt-1 text-[11px] text-amber-100/75">
+                  {lane.congestion_reason || `Lưu lượng đang tăng cao (${lane.window_total ?? lane.active_occupancy} xe/${windowLabel})`}
+                </div>
+                <button
+                  onClick={() => handleReroute(lane.name, "MODERATE")}
+                  disabled={sending}
+                  className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 py-1.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-50"
+                >
+                  <Send className="h-3 w-3" />
+                  Cảnh báo {lane.name}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* 1. Occupancy Gauge */}
         <div className="rounded-2xl border border-[#24242E] bg-[#111116] p-4">
           <div className="mb-1.5 flex items-center justify-between">
@@ -319,8 +305,8 @@ export function TrafficFlowPage({
             <defs>
               <linearGradient id="occGrad" x1="0%" y1="0%" x2="100%" y2="0%">
                 <stop offset="0%" stopColor="#10B981" />
-                <stop offset="55%" stopColor="#E1FF25" />
-                <stop offset="100%" stopColor="#FF2E54" />
+                <stop offset="55%" stopColor="#F59E0B" />
+                <stop offset="100%" stopColor="#EF4444" />
               </linearGradient>
             </defs>
             <path
@@ -329,6 +315,7 @@ export function TrafficFlowPage({
               stroke="#24242E"
               strokeWidth="15"
               strokeLinecap="round"
+              className="occupancy-gauge-track"
             />
             <path
               d="M30 115 A110 110 0 0 1 250 115"
@@ -344,44 +331,51 @@ export function TrafficFlowPage({
               y="93"
               textAnchor="middle"
               fill="#FFFFFF"
-              className="font-mono text-[30px] font-bold"
+              className="occupancy-gauge-pct font-mono text-[30px] font-bold"
             >
               {occ.toFixed(0)}%
             </text>
-            <text x="140" y="114" textAnchor="middle" fill="#A1A1AA" fontSize="10">
+            <text
+              x="140"
+              y="114"
+              textAnchor="middle"
+              fill="#A1A1AA"
+              fontSize="10"
+              className="occupancy-gauge-sub"
+            >
               {pcuTotal.toFixed(1)} PCU ({windowTotal} xe xác thực ≥{activeHoldSec.toFixed(1)}s / {windowLabel})
             </text>
           </svg>
 
           <div className="mt-2 grid grid-cols-2 gap-2">
-            <div className="rounded-xl bg-[#18181F] px-3 py-2">
+            <div className="rounded-xl border border-white/[0.06] bg-[#18181E] px-3 py-2">
               <div className="text-[10px] text-[#A1A1AA]">Tổng trọng số ({windowLabel})</div>
-              <div className="font-mono text-sm font-bold text-[#E1FF25]">
+              <div className="font-mono text-sm font-bold text-white">
                 {pcuTotal.toFixed(1)} PCU
               </div>
             </div>
-            <div className="rounded-xl bg-[#18181F] px-3 py-2">
+            <div className="rounded-xl border border-white/[0.06] bg-[#18181E] px-3 py-2">
               <div className="text-[10px] text-[#A1A1AA]">Xe xác thực (≥{activeHoldSec.toFixed(1)}s)</div>
-              <div className="font-mono text-sm font-bold text-[#00E5FF]">
+              <div className="font-mono text-sm font-bold text-[#E4E4E7]">
                 {windowTotal} xe (Tổng: {totalFlow})
               </div>
             </div>
           </div>
         </div>
 
-        {/* 2. Live Threshold & PCU Controls (cập nhật trực tiếp không cần bấm lưu) */}
-        <div className="rounded-2xl border border-[#24242E] bg-[#111116] p-4">
+        {/* 2. Live Threshold & PCU Controls */}
+        <div className="rounded-2xl border border-white/[0.08] bg-[#121216] p-4">
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[#E1FF25]" />
-              <h3 className="text-xs font-bold text-white">Tùy chỉnh Ngưỡng &amp; Trọng số PCU</h3>
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#D4D4D8]" />
+              <h3 className="text-xs font-semibold text-white">Tùy chỉnh Ngưỡng &amp; Trọng số PCU</h3>
             </div>
             <div className="flex items-center gap-1.5">
               {syncState === "saving" && (
-                <span className="font-mono text-[9px] text-[#E1FF25]">● Đang đồng bộ...</span>
+                <span className="font-mono text-[9px] text-amber-300">● Đang đồng bộ...</span>
               )}
               {syncState === "saved" && (
-                <span className="flex items-center gap-0.5 font-mono text-[9px] text-[#34D399]">
+                <span className="flex items-center gap-0.5 font-mono text-[9px] text-emerald-400">
                   <Check className="h-2.5 w-2.5" /> Trực tiếp
                 </span>
               )}
@@ -392,7 +386,7 @@ export function TrafficFlowPage({
                 type="button"
                 onClick={handleResetDefaults}
                 title="Đặt lại mặc định"
-                className="flex items-center gap-1 rounded-md border border-[#24242E] bg-[#18181F] px-1.5 py-0.5 font-mono text-[9px] text-[#A1A1AA] transition hover:text-white"
+                className="flex items-center gap-1 rounded-md border border-white/[0.10] bg-[#1C1C22] px-1.5 py-0.5 font-mono text-[9px] text-[#A1A1AA] transition hover:text-white"
               >
                 <RotateCcw className="h-2.5 w-2.5" />
                 Mặc định
@@ -402,18 +396,18 @@ export function TrafficFlowPage({
 
           {/* 3-Band Rule Visual Indicator (PCU Weights) */}
           <div className="mb-2.5 grid grid-cols-3 gap-1.5 text-center font-mono text-[10px]">
-            <div className="rounded-lg border border-[#10B981]/35 bg-[#10B981]/10 px-1 py-1.5">
-              <div className="font-bold text-[#34D399]">Thông thoáng</div>
+            <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.07] px-1 py-1.5">
+              <div className="font-semibold text-emerald-300">Thông thoáng</div>
               <div className="text-[9px] text-[#A1A1AA]">&lt; {mediumThresh} PCU</div>
             </div>
-            <div className="rounded-lg border border-[#E1FF25]/35 bg-[#E1FF25]/10 px-1 py-1.5">
-              <div className="font-bold leading-tight text-[#E1FF25]">Mật độ xe cao</div>
+            <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.07] px-1 py-1.5">
+              <div className="font-semibold leading-tight text-amber-300">Mật độ xe cao</div>
               <div className="text-[9px] text-[#A1A1AA]">
                 {mediumThresh}–{heavyThresh - 1} PCU
               </div>
             </div>
-            <div className="rounded-lg border border-[#FF2E54]/35 bg-[#FF2E54]/10 px-1 py-1.5">
-              <div className="font-bold leading-tight text-[#FF8DA1]">Mật độ cực kì cao</div>
+            <div className="rounded-lg border border-red-500/25 bg-red-500/[0.07] px-1 py-1.5">
+              <div className="font-semibold leading-tight text-red-300">Mật độ cực kì cao</div>
               <div className="text-[9px] text-[#A1A1AA]">≥ {heavyThresh} PCU</div>
             </div>
           </div>
@@ -423,7 +417,7 @@ export function TrafficFlowPage({
             <div>
               <div className="mb-1 flex items-center justify-between text-[11px]">
                 <span className="text-[#A1A1AA]">Thời gian đếm lưu lượng (Cửa sổ)</span>
-                <span className="font-mono font-bold text-[#00E5FF]">
+                <span className="font-mono font-semibold text-white">
                   {windowSec >= 60 && windowSec % 60 === 0 ? `${windowSec / 60} phút (${windowSec}s)` : `${windowSec}s`}
                 </span>
               </div>
@@ -442,10 +436,10 @@ export function TrafficFlowPage({
                       setWindowSec(val);
                       pushLiveConfig({ win: val });
                     }}
-                    className={`rounded-md py-1 font-mono text-[10px] font-bold transition ${
+                    className={`rounded-md py-1 font-mono text-[10px] font-semibold transition ${
                       windowSec === Number(sec)
-                        ? "bg-white text-[#09090B]"
-                        : "border border-[#24242E] bg-[#18181F] text-[#A1A1AA] hover:text-white"
+                        ? "bg-[#F4F4F5] text-[#09090B]"
+                        : "border border-white/[0.08] bg-[#18181E] text-[#A1A1AA] hover:text-white"
                     }`}
                   >
                     {lbl}
@@ -463,14 +457,14 @@ export function TrafficFlowPage({
                   setWindowSec(val);
                   pushLiveConfig({ win: val });
                 }}
-                className="w-full accent-[#00E5FF]"
+                className="w-full accent-[#E4E4E7]"
               />
             </div>
 
             <div>
               <div className="mb-1 flex items-center justify-between text-[11px]">
                 <span className="text-[#A1A1AA]">Ngưỡng giữ xác thực loại xe</span>
-                <span className="font-mono font-bold text-[#34D399]">{confirmHoldSec.toFixed(1)} giây</span>
+                <span className="font-mono font-semibold text-white">{confirmHoldSec.toFixed(1)} giây</span>
               </div>
               <input
                 type="range"
@@ -483,14 +477,14 @@ export function TrafficFlowPage({
                   setConfirmHoldSec(val);
                   pushLiveConfig({ hold: val });
                 }}
-                className="w-full accent-[#34D399]"
+                className="w-full accent-[#E4E4E7]"
               />
             </div>
 
             <div>
               <div className="mb-1 flex items-center justify-between text-[11px]">
                 <span className="text-[#A1A1AA]">Ngưỡng Mật độ xe cao (PCU / làn)</span>
-                <span className="font-mono font-bold text-[#E1FF25]">{mediumThresh} PCU</span>
+                <span className="font-mono font-semibold text-amber-300">{mediumThresh} PCU</span>
               </div>
               <input
                 type="range"
@@ -504,14 +498,14 @@ export function TrafficFlowPage({
                   if (nextHeavy !== heavyThresh) setHeavyThresh(nextHeavy);
                   pushLiveConfig({ medium: val, heavy: nextHeavy });
                 }}
-                className="w-full accent-[#E1FF25]"
+                className="w-full accent-amber-400"
               />
             </div>
 
             <div>
               <div className="mb-1 flex items-center justify-between text-[11px]">
                 <span className="text-[#A1A1AA]">Ngưỡng Mật độ xe cực kì cao (PCU / làn)</span>
-                <span className="font-mono font-bold text-[#FF2E54]">{heavyThresh} PCU</span>
+                <span className="font-mono font-semibold text-red-400">{heavyThresh} PCU</span>
               </div>
               <input
                 type="range"
@@ -523,7 +517,7 @@ export function TrafficFlowPage({
                   setHeavyThresh(val);
                   pushLiveConfig({ heavy: val });
                 }}
-                className="w-full accent-[#FF2E54]"
+                className="w-full accent-red-500"
               />
             </div>
 
@@ -558,7 +552,7 @@ export function TrafficFlowPage({
                         setPcuWeights(nextWeights);
                         pushLiveConfig({ weights: nextWeights });
                       }}
-                      className="w-full rounded-md border border-[#2A2A36] bg-[#0E0E13] px-1 py-1 text-center font-mono text-[11px] font-bold text-white outline-none focus:border-[#E1FF25]"
+                      className="w-full rounded-md border border-white/[0.10] bg-[#0E0E13] px-1 py-1 text-center font-mono text-[11px] font-semibold text-white outline-none focus:border-white/40"
                     />
                   </label>
                 ))}
@@ -566,7 +560,7 @@ export function TrafficFlowPage({
             </div>
 
             {syncError && (
-              <div className="font-mono text-[10px] text-[#FF8DA1]">{syncError}</div>
+              <div className="font-mono text-[10px] text-red-400">{syncError}</div>
             )}
           </div>
 
@@ -579,10 +573,10 @@ export function TrafficFlowPage({
               {zonesDensity.map((z) => {
                 const zColor =
                   z.density_level === "HEAVY"
-                    ? "bg-[#FF2E54] text-[#FF8DA1] border-[#FF2E54]/50"
+                    ? "bg-red-500 text-red-400 border-red-500/30"
                     : z.density_level === "MODERATE"
-                      ? "bg-[#E1FF25] text-[#E1FF25] border-[#E1FF25]/40"
-                      : "bg-[#10B981] text-[#34D399] border-[#24242E]";
+                      ? "bg-amber-500 text-amber-400 border-amber-500/30"
+                      : "bg-emerald-500 text-emerald-400 border-white/[0.08]";
                 const [barCol, txtCol, borderCol] = zColor.split(" ");
                 return (
                   <div key={z.zone_id} className={`rounded-lg border bg-[#18181F] px-2.5 py-2 ${borderCol}`}>
@@ -613,24 +607,24 @@ export function TrafficFlowPage({
         </div>
 
         {/* 3. Congestion Banner + Ultralytics White CTA */}
-        <div
-          className={`rounded-2xl border p-4 shadow-lg ${
-            densityLevel === "HEAVY"
-              ? "border-[#FF2E54]/60 bg-gradient-to-r from-[#260A12] to-[#111116] shadow-[#FF2E54]/10"
-              : densityLevel === "MODERATE"
-                ? "border-[#E1FF25]/55 bg-gradient-to-r from-[#262308] to-[#111116] shadow-[#E1FF25]/10"
-                : "border-[#24242E] bg-[#111116]"
-          }`}
-        >
-          <span
-            className={`inline-block rounded-full border px-2.5 py-0.5 font-mono text-[9px] font-bold ${
-              densityLevel === "HEAVY"
-                ? "border-[#FF2E54]/60 bg-[#FF2E54]/20 text-white"
-                : densityLevel === "MODERATE"
-                  ? "border-[#E1FF25]/60 bg-[#E1FF25]/20 text-[#E1FF25]"
-                  : "border-white/20 bg-white/10 text-[#A1A1AA]"
-            }`}
-          >
+                  <div
+                    className={`rounded-2xl border p-4 ${
+                      densityLevel === "HEAVY"
+                        ? "border-red-500/35 bg-[#1C1214]"
+                        : densityLevel === "MODERATE"
+                          ? "border-amber-500/30 bg-[#1B1810]"
+                          : "border-white/[0.08] bg-[#121216]"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block rounded-md border px-2 py-0.5 font-mono text-[9px] font-semibold ${
+                        densityLevel === "HEAVY"
+                          ? "border-red-500/35 bg-red-500/15 text-red-300"
+                          : densityLevel === "MODERATE"
+                            ? "border-amber-500/35 bg-amber-500/15 text-amber-300"
+                            : "border-white/[0.12] bg-white/[0.05] text-[#A1A1AA]"
+                      }`}
+                    >
             CẢNH BÁO TỰ ĐỘNG ·{" "}
             {densityLevel === "HEAVY"
               ? "MẬT ĐỘ CỰC KÌ CAO"
@@ -661,7 +655,7 @@ export function TrafficFlowPage({
             {sending ? "Đang gửi thông báo..." : "Gửi thông báo phân luồng"}
           </button>
           {sentNotice && (
-            <div className="mt-2 font-mono text-[10px] text-[#E1FF25]">{sentNotice}</div>
+            <div className="mt-2 font-mono text-[10px] text-emerald-400">{sentNotice}</div>
           )}
         </div>
 
@@ -696,16 +690,16 @@ export function TrafficFlowPage({
                 <>
                   <defs>
                     <linearGradient id="lineArea" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#00E5FF" stopOpacity="0.32" />
-                      <stop offset="100%" stopColor="#00E5FF" stopOpacity="0.01" />
+                      <stop offset="0%" stopColor="#E4E4E7" stopOpacity="0.22" />
+                      <stop offset="100%" stopColor="#E4E4E7" stopOpacity="0.01" />
                     </linearGradient>
                   </defs>
                   <path d={areaPath} fill="url(#lineArea)" />
                   <path
                     d={linePath}
                     fill="none"
-                    stroke="#00E5FF"
-                    strokeWidth="2.4"
+                    stroke="#E4E4E7"
+                    strokeWidth="2"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
@@ -714,9 +708,9 @@ export function TrafficFlowPage({
                       <circle
                         cx={c.x}
                         cy={c.y}
-                        r={idx === coords.length - 1 ? 4.5 : 3}
-                        fill={idx === coords.length - 1 ? "#FF2E54" : "#E1FF25"}
-                        stroke="#050507"
+                        r={idx === coords.length - 1 ? 4 : 2.8}
+                        fill={idx === coords.length - 1 ? "#FFFFFF" : "#A1A1AA"}
+                        stroke="#09090B"
                         strokeWidth="1.5"
                       />
                       <text

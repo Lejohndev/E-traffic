@@ -26,9 +26,15 @@ from backend.celery_worker import (
     task_dispatch_telegram_alert,
 )
 from backend.database import SessionLocal
-from backend.models import AccidentIncident, TrafficMetric
+from backend.models import AccidentIncident, TrafficMetric, Violation
 from backend.schemas import OverlaySettings
 from backend.services.csv_sync import sync_violations_from_csv
+from backend.services.telegram_notify import (
+    format_accident_alert,
+    format_congestion_alert,
+    format_violation_alert,
+    should_notify_telegram,
+)
 from backend.settings import settings
 from utils.config import DENSITY_HEAVY_THRESHOLD, DENSITY_MEDIUM_THRESHOLD
 from utils.video_stream import is_youtube_url, resolve_youtube_stream_url
@@ -61,6 +67,7 @@ class StreamManager:
 
         self.mode: str = "overview"
         self.camera_code: str = "cam_nga_tu_a"
+        self.location_name: str = "Chưa cập nhật địa chỉ"
         self.source: str = ""
         self.source_kind: str = "video"  # video | youtube | live
         self.conf_threshold: float = 0.25
@@ -73,7 +80,7 @@ class StreamManager:
         self.medium_threshold: int = DENSITY_MEDIUM_THRESHOLD
         self.heavy_threshold: int = DENSITY_HEAVY_THRESHOLD
         self.window_seconds: int = 60
-        self.confirm_hold_seconds: float = 0.5
+        self.confirm_hold_seconds: float = 1.0
         self.pcu_weights: Dict[str, float] = {
             "motorcycle": 0.35,
             "car": 1.0,
@@ -93,6 +100,7 @@ class StreamManager:
         self.telemetry: Dict[str, Any] = {
             "mode": "overview",
             "camera_code": "cam_nga_tu_a",
+            "location_name": "Chưa cập nhật địa chỉ",
             "source_kind": "video",
             "running": False,
             "paused": False,
@@ -112,7 +120,7 @@ class StreamManager:
             "window_total": 0,
             "pcu_total": 0.0,
             "window_seconds": 60,
-            "confirm_hold_seconds": 0.5,
+            "confirm_hold_seconds": 1.0,
             "pcu_weights": {"motorcycle": 0.35, "car": 1.0, "truck": 2.0, "bus": 2.5},
             "medium_threshold": DENSITY_MEDIUM_THRESHOLD,
             "heavy_threshold": DENSITY_HEAVY_THRESHOLD,
@@ -132,6 +140,7 @@ class StreamManager:
         self.live_events: Deque[Dict[str, Any]] = deque(maxlen=50)
         self._last_accident_trigger_ts: float = 0.0
         self._last_metric_save_ts: float = 0.0
+        self._tg_sent_violator_tids: set[int] = set()
 
     # -------------------- PUBLIC CONTROLS --------------------
 
@@ -220,6 +229,7 @@ class StreamManager:
         source: str,
         mode: str = "overview",
         camera_code: str = "cam_nga_tu_a",
+        location_name: Optional[str] = None,
         conf_threshold: float = 0.25,
         allow_right_turn: bool = False,
         loop_video: bool = True,
@@ -244,6 +254,9 @@ class StreamManager:
             self.source_kind = kind
             self.mode = mode
             self.camera_code = camera_code
+            self.location_name = (location_name or "").strip() or (
+                f"Khu vực giám sát ({os.path.basename(source)})" if kind == "video" else "Chưa cập nhật địa chỉ"
+            )
             self.conf_threshold = conf_threshold
             self.allow_right_turn = allow_right_turn
             self.loop_video = loop_video and (kind == "video")
@@ -251,15 +264,18 @@ class StreamManager:
             self.youtube_max_height = youtube_max_height
             self.last_error = None
             self._latest_jpeg = None
+            self._tg_sent_violator_tids = set()
             self._frame_seq += 1
             self.frame_idx = 0
             self.total_frames = 0
             self.progress_percent = 0.0
             self.paused = False
             self.running = True
+            self._last_accident_trigger_ts = 0.0
             self.telemetry.update({
                 "mode": mode,
                 "camera_code": camera_code,
+                "location_name": self.location_name,
                 "source_kind": kind,
                 "running": True,
                 "paused": False,
@@ -269,6 +285,8 @@ class StreamManager:
                 "frame_idx": 0,
                 "total_frames": 0,
                 "progress_percent": 0.0,
+                "accident_active": False,
+                "accident_confidence": 0.0,
             })
 
         self._worker_thread = threading.Thread(
@@ -449,7 +467,7 @@ class StreamManager:
         saved_zones = load_roi_from_file(
             ROI_CONFIG_FILE,
             target_size=(stream.width, stream.height),
-            video_source=resolved_src,
+            video_source=self.source or resolved_src,
         )
         detector = VehicleDetector(conf_threshold=self.conf_threshold)
         if saved_zones:
@@ -529,8 +547,15 @@ class StreamManager:
         from core.analytics.flow_counter import stream_flow_counter
 
         use_threaded = self.source_kind != "video"
+        flow_snap_dir = os.path.join(str(settings.UPLOAD_DIR), "..", "flow_snapshots")
+        os.makedirs(flow_snap_dir, exist_ok=True)
+        prev_tg_flow_level = "CLEAR"
+        last_tg_flow_ts = 0.0
+        heavy_alert_lock_until = 0.0  # Khi chạm ngưỡng HEAVY: gửi 1 lần rồi khóa im lặng 60 giây (1 phút)
+
         gen = stream_flow_counter(
             source=runtime_source or None,
+            roi_source=self.source or runtime_source or None,
             conf_threshold=self.conf_threshold,
             medium_threshold=self.medium_threshold,
             heavy_threshold=self.heavy_threshold,
@@ -604,28 +629,99 @@ class StreamManager:
 
             occ_pct = min(100.0, round((max_lane_pcu / max(1.0, float(self.heavy_threshold))) * 100.0, 1))
 
-            # Tự động đẩy thông báo theo từng làn (cả mức Mật độ xe cực kì cao & Mật độ xe cao, cooldown 15s)
+            # Tự động đẩy thông báo theo từng làn & gửi Telegram kèm ảnh đoạn đường:
+            # - Khi chạm ngưỡng cao nhất HEAVY ("Mật độ xe cực kì cao"): gửi 1 lần rồi KHÓA IM LẶNG đúng 60 giây (1 phút),
+            #   không gửi thêm bất kỳ cảnh báo lưu lượng nào (cả Tổng quan & Telegram) dù lưu lượng có thay đổi trong 1 phút đó.
+            # - Ở mức MODERATE ("Mật độ xe cao", khi không trong thời gian khóa 1 phút của HEAVY):
+            #   gửi ngay khi chuyển ngưỡng và nhắc lại sau mỗi 30 giây kèm ảnh mới nhất.
             now_alert_ts = time.time()
-            if congested_lanes and (now_alert_ts - getattr(self, "_last_congestion_alert_ts", 0.0)) >= 15.0:
-                self._last_congestion_alert_ts = now_alert_ts
-                lanes_str = ", ".join(congested_lanes)
-                self.push_event(
-                    event_type="CONGESTION_ALERT",
-                    severity="danger",
-                    title=f"Mật độ xe cực kì cao tại {lanes_str}",
-                    description=f"Trọng số quy đổi {max_lane_pcu:.1f} / {self.heavy_threshold} PCU ({window_total} xe/{self.window_seconds}s)",
-                    camera_code=self.camera_code,
-                )
-            elif moderate_lanes and (now_alert_ts - getattr(self, "_last_moderate_alert_ts", 0.0)) >= 15.0:
-                self._last_moderate_alert_ts = now_alert_ts
-                lanes_str = ", ".join(moderate_lanes)
-                self.push_event(
-                    event_type="HIGH_DENSITY_ALERT",
-                    severity="warning",
-                    title=f"Mật độ xe cao tại {lanes_str}",
-                    description=f"Trọng số quy đổi {max_lane_pcu:.1f} / {self.medium_threshold} PCU ({window_total} xe/{self.window_seconds}s)",
-                    camera_code=self.camera_code,
-                )
+            in_heavy_cooldown = now_alert_ts < heavy_alert_lock_until
+
+            if not in_heavy_cooldown:
+                if congested_lanes:
+                    # Kích hoạt khóa 60 giây (1 phút) cho toàn bộ cảnh báo lưu lượng
+                    heavy_alert_lock_until = now_alert_ts + 60.0
+                    self._last_congestion_alert_ts = now_alert_ts
+                    lanes_str = ", ".join(congested_lanes)
+                    self.push_event(
+                        event_type="CONGESTION_ALERT",
+                        severity="danger",
+                        title=f"Mật độ xe cực kì cao tại {lanes_str}",
+                        description=f"Trọng số quy đổi {max_lane_pcu:.1f} / {self.heavy_threshold} PCU ({window_total} xe/{self.window_seconds}s)",
+                        camera_code=self.camera_code,
+                    )
+                    if should_notify_telegram("congestion"):
+                        last_tg_flow_ts = now_alert_ts
+                        prev_tg_flow_level = "HEAVY"
+                        snap_path = None
+                        if frame is not None:
+                            try:
+                                ok_enc, enc_buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                                if ok_enc:
+                                    snap_path = os.path.abspath(
+                                        os.path.join(flow_snap_dir, f"flow_heavy_{int(now_alert_ts)}.jpg")
+                                    )
+                                    with open(snap_path, "wb") as f_snap:
+                                        f_snap.write(enc_buf.tobytes())
+                            except Exception:
+                                snap_path = None
+
+                        tg_msg = format_congestion_alert(
+                            level_label="Mật độ xe cực kì cao",
+                            lanes=lanes_str or "Toàn tuyến",
+                            location_name=self.location_name,
+                            pcu_score=max_lane_pcu,
+                            threshold=self.heavy_threshold,
+                            vehicle_count=window_total,
+                            window_seconds=self.window_seconds,
+                        )
+                        dispatch_async_task(task_dispatch_telegram_alert, None, None, tg_msg, snap_path, "TELEGRAM_FLOW")
+                    else:
+                        prev_tg_flow_level = "HEAVY"
+                elif moderate_lanes:
+                    if (now_alert_ts - getattr(self, "_last_moderate_alert_ts", 0.0)) >= 15.0:
+                        self._last_moderate_alert_ts = now_alert_ts
+                        lanes_str = ", ".join(moderate_lanes)
+                        self.push_event(
+                            event_type="HIGH_DENSITY_ALERT",
+                            severity="warning",
+                            title=f"Mật độ xe cao tại {lanes_str}",
+                            description=f"Trọng số quy đổi {max_lane_pcu:.1f} / {self.medium_threshold} PCU ({window_total} xe/{self.window_seconds}s)",
+                            camera_code=self.camera_code,
+                        )
+
+                    level_changed = density_level != prev_tg_flow_level
+                    hold_interval_reached = (now_alert_ts - last_tg_flow_ts) >= 30.0
+                    if (level_changed or hold_interval_reached) and should_notify_telegram("congestion"):
+                        last_tg_flow_ts = now_alert_ts
+                        prev_tg_flow_level = "MODERATE"
+                        snap_path = None
+                        if frame is not None:
+                            try:
+                                ok_enc, enc_buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                                if ok_enc:
+                                    snap_path = os.path.abspath(
+                                        os.path.join(flow_snap_dir, f"flow_moderate_{int(now_alert_ts)}.jpg")
+                                    )
+                                    with open(snap_path, "wb") as f_snap:
+                                        f_snap.write(enc_buf.tobytes())
+                            except Exception:
+                                snap_path = None
+
+                        tg_msg = format_congestion_alert(
+                            level_label="Mật độ xe cao",
+                            lanes=", ".join(moderate_lanes) or "Toàn tuyến",
+                            location_name=self.location_name,
+                            pcu_score=max_lane_pcu,
+                            threshold=self.medium_threshold,
+                            vehicle_count=window_total,
+                            window_seconds=self.window_seconds,
+                        )
+                        dispatch_async_task(task_dispatch_telegram_alert, None, None, tg_msg, snap_path, "TELEGRAM_FLOW")
+                    else:
+                        prev_tg_flow_level = "MODERATE"
+                else:
+                    prev_tg_flow_level = "CLEAR"
 
             jpeg = self._encode_frame(frame) if frame is not None else None
             with self._lock:
@@ -667,15 +763,19 @@ class StreamManager:
             stream_red_light_violation,
         )
 
-        # Tự động tôn trọng cờ allow_right_turn đã lưu từ giao diện Vẽ Vạch Đèn Đỏ
-        saved_rl = load_red_light_config(runtime_source) if runtime_source else None
+        # Tự động tôn trọng cờ allow_right_turn đã lưu từ giao diện Vẽ Vạch Đèn Đỏ (dùng self.source gốc để khớp YouTube ROI ID)
+        roi_key = self.source or runtime_source
+        saved_rl = load_red_light_config(roi_key) if roi_key else None
         effective_right_turn = bool(
             self.allow_right_turn or (saved_rl and saved_rl.get("allow_right_turn"))
         )
 
         use_threaded = self.source_kind != "video"
+        final_violators: Dict[int, Dict[str, Any]] = {}
+        final_exempted: set[int] = set()
         gen = stream_red_light_violation(
             source=runtime_source or None,
+            roi_source=roi_key or None,
             allow_right_turn=effective_right_turn,
             draw_line=False,
             skip_frames=self.skip_frames,
@@ -693,6 +793,16 @@ class StreamManager:
             else:
                 light_state = str(item.get("light_state") or "UNKNOWN").upper()
             new_viols = item.get("new_violations") or []
+            updated_viols = item.get("updated_violations") or []
+            revoked_tids = item.get("revoked_track_ids") or []
+            exempted_tids = set(item.get("exempted_right_turn") or [])
+            final_exempted.update(exempted_tids)
+            all_v_map = item.get("violations")
+            if isinstance(all_v_map, dict):
+                final_violators = {int(k): dict(v) for k, v in all_v_map.items()}
+            for r_tid in revoked_tids:
+                final_violators.pop(int(r_tid), None)
+                final_exempted.add(int(r_tid))
 
             jpeg = self._encode_frame(frame) if frame is not None else None
             with self._lock:
@@ -710,21 +820,97 @@ class StreamManager:
                     "light_state": light_state,
                 })
 
-            if new_viols:
+            if revoked_tids:
                 db = SessionLocal()
                 try:
-                    sync_violations_from_csv(db)
+                    deleted = (
+                        db.query(Violation)
+                        .filter(Violation.track_id.in_([int(t) for t in revoked_tids]))
+                        .delete(synchronize_session=False)
+                    )
+                    db.commit()
+                    if deleted:
+                        logger.info("Revoked %d red-light violation(s) entering exempt zone: %s", deleted, revoked_tids)
                 finally:
                     db.close()
-                for v in new_viols:
+
+            if updated_viols:
+                db = SessionLocal()
+                try:
+                    for uv in updated_viols:
+                        u_tid = uv.get("track_id")
+                        u_plate = uv.get("license_number")
+                        u_score = float(uv.get("license_score") or 0.0)
+                        if u_tid is not None and u_plate:
+                            row = (
+                                db.query(Violation)
+                                .filter(Violation.track_id == int(u_tid))
+                                .order_by(Violation.id.desc())
+                                .first()
+                            )
+                            if row:
+                                row.license_plate = u_plate
+                                row.ocr_confidence = round(u_score, 4)
+                    db.commit()
+                finally:
+                    db.close()
+
+            if new_viols:
+                # Chỉ đồng bộ DB & UI Live Event; KHÔNG gửi Telegram ngay giữa video (chờ video chốt danh sách vi phạm cuối cùng)
+                valid_new_viols = [
+                    v for v in new_viols
+                    if v.get("track_id") not in exempted_tids and v.get("track_id") not in revoked_tids
+                ]
+                if valid_new_viols:
+                    db = SessionLocal()
+                    try:
+                        sync_violations_from_csv(db)
+                    finally:
+                        db.close()
+                for v in valid_new_viols:
                     plate = v.get("license_number") or "Đang nhận diện"
+                    v_type = str(v.get("vehicle_type") or "vehicle")
+                    ocr_score = float(v.get("license_score") or 0.0)
                     self.push_event(
                         event_type="RED_LIGHT_VIOLATION",
                         severity="danger",
                         title=f"Vượt đèn đỏ · {plate}",
-                        description=f"Loại xe: {v.get('vehicle_type', 'car')} · OCR {round(float(v.get('license_score', 0)) * 100, 1)}%",
+                        description=f"Loại xe: {v_type} · OCR {round(ocr_score * 100, 1)}%",
                         license_plate=plate,
                     )
+
+        # SAU KHI VIDEO XỬ LÝ & CHỐT XONG DANH SÁCH XE VI PHẠM THỰC SỰ (đã loại sạch xe vùng cho vượt & chốt biển số nét nhất)
+        # mới gửi thông báo Telegram (mỗi xe vi phạm chỉ gửi 1 lần kể cả khi video tự lặp lại)
+        if not stop_ev.is_set() and should_notify_telegram("violations"):
+            # Đồng bộ lần cuối CSV -> SQLite sau khi generator kết thúc
+            db = SessionLocal()
+            try:
+                sync_violations_from_csv(db)
+            finally:
+                db.close()
+
+            for tid, v in final_violators.items():
+                if tid in final_exempted or tid in self._tg_sent_violator_tids:
+                    continue
+                self._tg_sent_violator_tids.add(tid)
+                plate = v.get("license_number") or "UNREAD"
+                v_type = str(v.get("vehicle_type") or "vehicle")
+                ocr_score = float(v.get("license_score") or 0.0)
+                snap = v.get("snapshot_path")
+                tg_v_msg = format_violation_alert(
+                    license_plate=plate,
+                    vehicle_type=v_type,
+                    ocr_confidence=ocr_score,
+                    location_name=self.location_name,
+                )
+                dispatch_async_task(
+                    task_dispatch_telegram_alert,
+                    None,
+                    None,
+                    tg_v_msg,
+                    snap if snap and os.path.exists(str(snap)) else None,
+                    "TELEGRAM_VIOLATION",
+                )
 
     def _run_accident_pipeline(self, runtime_source: str, stop_ev: threading.Event) -> None:
         from core.event_handlers.accident_check.accident_check import stream_accident_detection
@@ -732,11 +918,53 @@ class StreamManager:
         use_threaded = self.source_kind != "video"
         gen = stream_accident_detection(
             video_source=runtime_source or None,
-            conf_threshold=max(0.35, self.conf_threshold),
+            roi_source=self.source or runtime_source or None,
+            conf_threshold=max(0.35, min(0.50, self.conf_threshold if self.conf_threshold >= 0.35 else 0.50)),
             draw_roi=False,
             skip_frames=self.skip_frames,
             threaded=use_threaded,
         )
+        prev_t = time.time()
+        # Gom toàn bộ các khung hình trong cùng 1 vụ va chạm để chọn ĐÚNG khung hình có độ tin cậy tai nạn CAO NHẤT rồi mới gửi Telegram
+        pending_acc_active = False
+        pending_acc_start_ts = 0.0
+        pending_acc_last_seen_ts = 0.0
+        best_acc_conf = 0.0
+        best_acc_frame_idx = -1
+        best_acc_frame: Optional[np.ndarray] = None
+
+        def _flush_best_accident() -> None:
+            nonlocal pending_acc_active, best_acc_conf, best_acc_frame_idx, best_acc_frame
+            if not pending_acc_active:
+                return
+            snap_path = None
+            if best_acc_frame is not None:
+                try:
+                    os.makedirs(settings.ACCIDENT_EVIDENCE_DIR, exist_ok=True)
+                    fname = f"accident_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}_f{best_acc_frame_idx}.jpg"
+                    snap_path = os.path.join(settings.ACCIDENT_EVIDENCE_DIR, fname)
+                    ok_enc, enc_buf = cv2.imencode(".jpg", best_acc_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+                    if ok_enc:
+                        with open(snap_path, "wb") as f_acc:
+                            f_acc.write(enc_buf.tobytes())
+                    else:
+                        snap_path = None
+                except Exception:
+                    snap_path = None
+
+            logger.info(
+                "[ACCIDENT PEAK] Dispatching highest-confidence frame #%d (conf=%.4f) -> %s",
+                best_acc_frame_idx,
+                best_acc_conf,
+                snap_path,
+            )
+            self._last_accident_trigger_ts = time.time()
+            self._create_accident_incident(conf=best_acc_conf, snapshot_path=snap_path)
+            pending_acc_active = False
+            best_acc_conf = 0.0
+            best_acc_frame_idx = -1
+            best_acc_frame = None
+
         for item in gen:
             if self._wait_if_paused(stop_ev):
                 break
@@ -744,7 +972,11 @@ class StreamManager:
             res = item.get("result") or {}
             idx = int(item.get("frame_idx") or 0)
             is_acc = bool(res.get("is_accident", False))
-            conf = float(res.get("confidence", 0.0))
+            conf = float(res.get("max_confidence", res.get("confidence", 0.0)))
+
+            now_t = time.time()
+            curr_fps = 1.0 / max(1e-4, now_t - prev_t)
+            prev_t = now_t
 
             jpeg = self._encode_frame(frame) if frame is not None else None
             with self._lock:
@@ -753,24 +985,45 @@ class StreamManager:
                 if jpeg:
                     self._latest_jpeg = jpeg
                     self._frame_seq += 1
+                self.fps = curr_fps
                 self.frame_idx = idx
                 self._update_progress(item.get("stream"), idx)
                 self.telemetry.update({
+                    "fps": round(curr_fps, 1),
                     "frame_idx": idx,
                     "accident_active": is_acc,
                     "accident_confidence": round(conf, 4),
                 })
 
             now_ts = time.time()
-            if is_acc and (now_ts - self._last_accident_trigger_ts) > 30.0:
-                self._last_accident_trigger_ts = now_ts
-                snap_path = None
-                if frame is not None:
-                    fname = f"accident_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.jpg"
-                    snap_path = os.path.join(settings.ACCIDENT_EVIDENCE_DIR, fname)
-                    cv2.imwrite(snap_path, frame)
+            if is_acc:
+                if not pending_acc_active:
+                    if (now_ts - self._last_accident_trigger_ts) > 30.0:
+                        pending_acc_active = True
+                        pending_acc_start_ts = now_ts
+                        pending_acc_last_seen_ts = now_ts
+                        best_acc_conf = conf
+                        best_acc_frame_idx = idx
+                        best_acc_frame = frame.copy() if frame is not None else None
+                else:
+                    pending_acc_last_seen_ts = now_ts
+                    if conf > best_acc_conf and frame is not None:
+                        best_acc_conf = conf
+                        best_acc_frame_idx = idx
+                        best_acc_frame = frame.copy()
 
-                self._create_accident_incident(conf=conf, snapshot_path=snap_path)
+            # Chốt & gửi đúng khung hình có độ tin cậy cao nhất:
+            # - Với video cục bộ: chờ vụ va chạm kết thúc (>= 2.5s không còn frame tai nạn) hoặc chờ hết video để đảm bảo lấy đúng đỉnh cao nhất.
+            # - Với camera live / YouTube Live: chờ kết thúc (>= 2.5s) hoặc tối đa 8.0s để không trễ cảnh báo.
+            if pending_acc_active:
+                gap_ended = (not is_acc) and ((now_ts - pending_acc_last_seen_ts) >= 2.5)
+                live_window_done = (self.source_kind != "video") and ((now_ts - pending_acc_start_ts) >= 8.0)
+                if gap_ended or live_window_done:
+                    _flush_best_accident()
+
+        # Khi video kết thúc -> chốt gửi khung hình có độ tin cậy tai nạn cao nhất của cả vụ va chạm
+        if not stop_ev.is_set() and pending_acc_active:
+            _flush_best_accident()
 
     def _record_traffic_metric(
         self,
@@ -802,19 +1055,19 @@ class StreamManager:
             db.close()
 
     def _create_accident_incident(self, conf: float, snapshot_path: Optional[str]) -> None:
-        severity = 3 if conf >= 0.75 else (2 if conf >= 0.50 else 1)
+        loc_name = self.location_name or "Chưa cập nhật địa chỉ"
         db = SessionLocal()
         try:
             inc = AccidentIncident(
                 camera_code=self.camera_code,
-                location_name="Ngã tư A — Trần Duy Hưng",
+                location_name=loc_name,
                 gps_lat=21.0285,
                 gps_lng=105.8542,
-                severity_level=severity,
+                severity_level=1,
                 confidence=round(conf, 4),
                 snapshot_path=snapshot_path,
                 status="active",
-                countdown_seconds=settings.SOS_COUNTDOWN_SECONDS,
+                countdown_seconds=0,
             )
             db.add(inc)
             db.commit()
@@ -826,17 +1079,18 @@ class StreamManager:
         self.push_event(
             event_type="ACCIDENT_CONFIRMED",
             severity="danger",
-            title=f"Phát hiện tai nạn · Mức {severity}",
-            description=f"Độ tin cậy {round(conf * 100, 1)}% — Kích hoạt đếm ngược SOS 15s",
+            title=f"Phát hiện tai nạn · {loc_name}",
+            description=f"Độ tin cậy {round(conf * 100, 1)}% — Đã gửi cảnh báo Telegram",
         )
-        dispatch_async_task(
-            task_dispatch_telegram_alert,
-            None,
-            inc_id,
-            f"🚨 PHÁT HIỆN TAI NẠN MỨC {severity} tại {self.camera_code} (Confidence {round(conf * 100, 1)}%). Đã gửi ảnh hiện trường tới nhóm Telegram CSGT.",
-            snapshot_path,
-            "TELEGRAM_CSGT",
-        )
+        if should_notify_telegram("accidents"):
+            dispatch_async_task(
+                task_dispatch_telegram_alert,
+                None,
+                inc_id,
+                format_accident_alert(loc_name, conf),
+                snapshot_path,
+                "TELEGRAM_CSGT",
+            )
 
     # -------------------- MJPEG & FRAME GENERATORS --------------------
 

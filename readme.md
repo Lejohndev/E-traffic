@@ -1,116 +1,97 @@
-# e-Traffic AI — Hệ thống Giám sát Giao thông Thông minh (Core + Backend + Frontend)
+<div align="center">
 
-Hệ thống giám sát giao thông thông minh ứng dụng Computer Vision & Deep Learning theo kiến trúc **Event-Driven**: phát hiện & theo dõi phương tiện (YOLOv11 + ByteTrack), kiểm soát lưu lượng & xác định mật độ đa vùng ROI, phát hiện vượt đèn đỏ & nhận diện biển số (PaddleOCR), phát hiện tai nạn (RF-DETR + Kinematic Filter) và điều phối cảnh báo khẩn cấp SOS (Telegram CSGT + Twilio Voice TTS 115).
+# e-Traffic AI — Hệ thống Giám sát Giao thông Thông minh
 
-Tối ưu chuyên sâu cho 2 nguồn đầu vào chính: **Video cục bộ** (tự động lưu/nhận diện lại ROI theo Video ID, phát lặp Loop, tạm dừng/tiếp tục) và **YouTube / YouTube Live** (trích xuất luồng 720p qua `yt-dlp`).
+**Nền tảng Thị giác Máy tính thời gian thực ứng dụng Deep Learning cho bài toán phân tích lưu lượng, phát hiện vi phạm vượt đèn đỏ, nhận dạng biển số Việt Nam và cảnh báo tai nạn giao thông tự động.**
+
+[![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.136-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![React](https://img.shields.io/badge/React-19%20%2B%20TypeScript-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[![YOLO](https://img.shields.io/badge/YOLO26m%20%2F%20YOLOv8n-Ultralytics-111116?style=flat-square)](https://docs.ultralytics.com/)
+[![RF-DETR](https://img.shields.io/badge/RF--DETR-DINOv2%20Transformer-6366F1?style=flat-square)](https://github.com/roboflow/rf-detr)
+[![PaddleOCR](https://img.shields.io/badge/PaddleOCR-LPR%20Vietnam-2932E1?style=flat-square)](https://github.com/PaddlePaddle/PaddleOCR)
+[![Telegram](https://img.shields.io/badge/Telegram-3%20Independent%20Bots-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://core.telegram.org/bots)
+
+</div>
 
 ---
 
-## 📁 Cấu trúc Dự Án Chuẩn
+## Giới thiệu sản phẩm
+
+**e-Traffic AI** là hệ thống giám sát và điều phối giao thông thông minh (ITS) được thiết kế chuyên biệt cho đặc thù giao thông đô thị hỗn hợp tại Việt Nam (mật độ xe máy cao, che khuất lớn, biển số 1 dòng và 2 dòng). Thay vì vận hành các mô hình AI nặng một cách độc lập gây nghẽn tài nguyên, hệ thống áp dụng **kiến trúc hướng sự kiện phân tầng (Event-Driven / Cascaded Pipeline)**:
+
+- **Tầng xử lý nền (Base Stream):** Nhận diện và theo dõi phương tiện liên tục theo thời gian thực bằng **YOLO26m + ByteTrack** với bộ lọc hậu xử lý chống nhầm lẫn xe hai bánh.
+- **Tầng kích hoạt theo sự kiện (Trigger-based Layer):** Các tác vụ chuyên sâu như cắt vùng biển số (**YOLOv8n**), đọc ký tự (**PaddleOCR + hậu kiểm hình học**) và xác nhận va chạm (**RF-DETR + Heuristics**) chỉ hoạt động đúng ngữ cảnh, giúp giữ tốc độ khung hình mượt mà trên GPU tầm trung.
+- **Tầng điều phối bất đồng bộ & Giao diện trực quan:** Backend **FastAPI + WebSocket + SQLite + Celery/Redis** kết nối trực tiếp với Web Dashboard (**React + Tailwind CSS**, hỗ trợ giao diện Sáng/Tối) và **3 Telegram Bot độc lập** cho từng loại cảnh báo, hỗ trợ linh hoạt nguồn **Video cục bộ** lẫn luồng **URL/RTSP**.
+
+---
+
+## Minh họa hệ thống (Demo)
+
+<div align="center">
+  <img src="demo/demo_preview.gif" alt="e-Traffic AI Demo Preview" width="100%" />
+  <br />
+  <sub>
+    <i>Minh họa trực tiếp 4 phân hệ vận hành trên e-Traffic AI Dashboard: Tổng quan hội tụ, Phân tích lưu lượng PCU theo làn, Bắt lỗi vượt đèn đỏ &amp; PaddleOCR, và Phát hiện tai nạn RF-DETR.</i>
+    <br />
+    ▶ <a href="demo/demo_highlight.mp4"><b>Xem / Tải video minh họa chất lượng HD (demo_highlight.mp4)</b></a>
+  </sub>
+</div>
+
+---
+
+## Các phân hệ chức năng cốt lõi
+
+| Phân hệ | Mô hình / Thuật toán | Chức năng chính |
+| :--- | :--- | :--- |
+| **01. Tổng quan Thông báo** | WebSocket + REST Sync | Hội tụ toàn bộ thông báo từ 3 phân hệ (Ùn tắc, Vượt đèn đỏ, Tai nạn) theo dạng 3 luồng hoặc dòng thời gian, duyệt nhanh vi phạm, lọc tìm kiếm theo biển số/tuyến đường. |
+| **02. Phân tích lưu lượng xe** | `YOLO26m` + `ByteTrack` + PCU | Vẽ đa giác **ROI đa làn** trực tiếp trên giao diện; quy đổi trọng số **PCU** theo đặc thù Việt Nam trên cửa sổ trượt **1 phút**; giữ xác thực loại xe (`≥ 1.0s`), chống dao động ngưỡng (*Hysteresis & Hold Debounce*) và tự động gửi ảnh cảnh báo phân luồng qua Telegram. |
+| **03. Vi phạm & Biển số (LPR)** | `YOLOv8n` + `PaddleOCR` + RegEx | Vẽ vạch dừng đèn đỏ (*Stop Line*) & vùng cho phép rẽ phải; tự động đọc biển số 1 dòng / 2 dòng Việt Nam, khử nhầm lẫn ký tự `0`/`8` bằng phân tích hình học, bầu chọn đa khung hình theo độ sắc nét ảnh và xuất báo cáo Excel/CSV kèm ảnh bằng chứng. |
+| **04. Phát hiện Tai nạn** | `RF-DETR (DINOv2)` + Heuristics | Phát hiện va chạm toàn cảnh không cần NMS (*NMS-free*), tối ưu **CUDA FP16 + Tensor Cache**; xác thực đa khung hình chống báo động giả và tự động chọn **khung hình đỉnh (*Peak Confidence Frame*)** gửi kèm địa chỉ tuyến đường tới Telegram. |
+
+---
+
+## Hiệu năng & Kết quả mô hình AI
+
+- **Mô hình phát hiện vùng biển số (`YOLOv8n`):** Đạt **Precision 98,55%**, **Recall 96,43%**, **mAP@0.5 = 99,09%** và **mAP@0.5:0.95 = 73,63%** trên tập kiểm định biển số Việt Nam.
+- **Mô hình phát hiện tai nạn (`RF-DETR`):** Tinh chỉnh với backbone Vision Transformer DINOv2 (EMA + Early Stopping), đạt đỉnh **mAP@0.50 ≈ 0,88**. Sau khi tối ưu **FP16 + Cache Position Embeddings/Proposals**, tốc độ suy luận trên NVIDIA RTX 4060 tăng từ **44,7 FPS → 53,3 FPS (+19,2%)**.
+- **Hệ thống cảnh báo 3 Telegram Bot độc lập:** Tách biệt hoàn toàn luồng thông báo **Lưu lượng**, **Vượt đèn đỏ** và **Tai nạn**, cấu hình trực tiếp ngay trên Dashboard.
+
+---
+
+## Kiến trúc thư mục chính
 
 ```text
 Core/
-├── .env.example                     # Mẫu cấu hình biến môi trường (DB, Redis/Celery, Twilio, Telegram)
-├── requirements.txt                 # Thư viện Python (AI Core + FastAPI + SQLAlchemy + openpyxl + yt-dlp)
-├── readme.md                        # Tài liệu cấu trúc tổng thể dự án
-├── run.md                           # Hướng dẫn cài đặt & lệnh chạy chi tiết (CLI, Backend, Frontend, Excel)
-│
-├── data/
-│   ├── etraffic.db                  # Cơ sở dữ liệu SQLite (SQLAlchemy ORM — 5 bảng chính)
-│   ├── roi_config.json              # Cấu hình vùng ROI đồng bộ mới nhất
-│   ├── draw_roi_id/                 # Lưu cấu hình ROI & Vạch dừng riêng theo từng Video ROI ID
-│   │   └── roi_index.json           # Bảng chỉ mục tự động ánh xạ Video -> ROI đã vẽ
-│   ├── exports/
-│   │   └── etraffic_report.xlsx     # Báo cáo Excel 6 sheet xuất từ SQLAlchemy
-│   ├── lincense_data/
-│   │   ├── red_light_violations.csv # Lịch sử vi phạm vượt đèn đỏ (tự động đồng bộ vào SQLite)
-│   │   └── violations/              # Ảnh bằng chứng (toàn cảnh vượt vạch đỏ + ảnh crop biển số)
-│   ├── accident_evidence/           # Ảnh chụp hiện trường khi phát hiện tai nạn
-│   └── raw_videos/
-│       └── uploads/                 # Video người dùng kéo-thả/tải lên từ Web (giữ nguyên tên gốc)
-│
-├── models/
-│   ├── weights/
-│   │   ├── yolo_vehicle.pt          # Trọng số YOLO nhận diện phương tiện
-│   │   ├── Accident.pt              # Trọng số RF-DETR/YOLO phát hiện tai nạn
-│   │   └── license_plate_detector.pt# Trọng số phát hiện khung biển số
-│   └── tracker/
-│       └── bytetrack.yaml           # Cấu hình siêu tham số ByteTrack
-│
-├── core/                            # Tầng AI Computer Vision (có thể chạy độc lập từng module)
-│   ├── detection/                   # Base Stream chạy liên tục trên mọi frame
-│   │   ├── vehicle_detect.py        # YOLO phát hiện xe & tích hợp ByteTrack gán ID
-│   │   ├── tracker.py               # Quản lý quỹ đạo, vận tốc, luật động học Heuristics
-│   │   └── state.py                 # Hợp đồng dữ liệu TrackedVehicle & SystemEvent
-│   │
-│   ├── analytics/
-│   │   └── flow_counter.py          # Multi-Zone Polygon ROI, Tripwire, đếm xe & xác định mật độ
-│   │
-│   └── event_handlers/              # Module kích hoạt theo sự kiện (Trigger-based)
-│       ├── accident_check/
-│       │   └── accident_check.py    # Thẩm định tai nạn (RF-DETR + Kinematic & Spatial-Temporal Filter)
-│       └── license_plate_detector/
-│           ├── red_light_violation.py # Nhận diện đèn Đỏ/Vàng/Xanh, Vạch dừng, Rẽ phải & PaddleOCR
-│           ├── ocr_license.py       # Pipeline đọc biển số theo luồng
-│           ├── main.py              # Trích xuất dữ liệu biển số ra CSV
-│           ├── add_missing_data.py  # Nội suy tuyến tính tọa độ xe & biển số
-│           ├── visualize.py         # Vẽ khung xe & pop-up phóng to biển số lên video
-│           ├── process_image.py     # Nhận diện biển số trên ảnh tĩnh
-│           └── util.py              # Thuật toán Đường Xích Đạo (Midline Split) & chuẩn hóa biển số VN
-│
-├── backend/                         # Tầng Backend FastAPI + SQLAlchemy + Celery/BackgroundTasks
-│   ├── main_api.py                  # FastAPI App chính (CORS, StaticFiles, WebSocket /ws/telemetry, /api/export/excel)
-│   ├── settings.py                  # Đọc cấu hình từ .env (Pydantic Settings)
-│   ├── database.py                  # Kết nối SQLite & SessionLocal (SQLAlchemy)
-│   ├── models.py                    # 5 bảng ORM: Camera, Violation, AccidentIncident, TrafficMetric, DispatchLog
-│   ├── schemas.py                   # Pydantic v2 Request/Response schemas
-│   ├── celery_worker.py             # Celery + Redis Worker (tự động fallback sang BackgroundTasks khi chưa bật Redis)
-│   ├── services/
-│   │   ├── stream_manager.py        # Điều phối chạy độc lập 4 pipeline AI, MJPEG stream, Pause/Resume/Loop
-│   │   ├── csv_sync.py              # Đồng bộ tự động CSV vi phạm & ảnh bằng chứng từ Core vào SQLite
-│   │   ├── excel_export.py          # Xuất toàn bộ 5 bảng SQLAlchemy ra file Excel 6 sheet (.xlsx)
-│   │   ├── twilio_sos.py            # Gọi tự động 115 (Twilio Voice TTS tiếng Việt, có chế độ Mock/Demo)
-│   │   └── telegram_notify.py       # Gửi cảnh báo & ảnh hiện trường tới Telegram CSGT (có chế độ Mock/Demo)
-│   └── routers/
-│       ├── cameras.py               # Quản lý nguồn Video/YouTube, Upload kéo-thả, Draw ROI & Stop Line API
-│       ├── stream.py                # MJPEG /api/stream/video, Start/Pause/Resume/Stop theo từng phân hệ
-│       ├── overview.py              # API 4 KPI Cards & Live Event Feed (Frame 1)
-│       ├── traffic.py               # API Occupancy Gauge, biểu đồ 15p, chỉnh ngưỡng mật độ & phân luồng (Frame 2)
-│       ├── violations.py            # API lọc/tìm biển số, duyệt vi phạm, Sync CSV & xuất CSV (Frame 3)
-│       └── emergency.py             # API SOS Modal, đếm ngược 15s, Gọi 115, Hủy báo động & Dispatch Log (Frame 4)
-│
-├── frontend/                        # Tầng Giao diện Web (React + Vite + TypeScript + Tailwind — Phong cách Ultralytics)
-│   ├── package.json                 # Dependencies (React 19, Vite 6, Tailwind v4, Lucide Icons)
-│   ├── vite.config.ts               # Proxy /api, /static, /ws sang Backend FastAPI (:8000)
-│   └── src/
-│       ├── App.tsx                  # Điều hướng 5 màn hình & tự động ngắt luồng cũ khi chuyển tab
-│       ├── api/client.ts            # Typed REST API client kết nối FastAPI
-│       ├── hooks/useTelemetry.ts    # WebSocket hook (/ws/telemetry) tự động kết nối lại
-│       ├── components/
-│       │   ├── Sidebar.tsx          # Left Sidebar cố định (Video cục bộ / YouTube Live, 4 tab, Overlay toggles)
-│       │   ├── SourceModal.tsx      # Modal kéo-thả Video / dán link YouTube (2 lựa chọn: Vẽ Draw ROI | Chạy AI luôn)
-│       │   ├── DrawRoiModal.tsx     # Công cụ vẽ Đa giác ROI (Multi-Zone) & Vạch dừng đèn đỏ trực tiếp trên Web
-│       │   └── VideoFeed.tsx        # Trình phát MJPEG Live kèm nút Chạy/Tạm dừng/Dừng & tiến độ video (%)
-│       └── pages/
-│           ├── HomePage.tsx         # Frame 0 — Trang chủ khởi động phong cách Ultralytics
-│           ├── OverviewPage.tsx     # Frame 1 — Tổng quan (4 KPI Cards + Base Stream 7:3 + Live Event Feed)
-│           ├── TrafficFlowPage.tsx  # Frame 2 — Lưu lượng, Occupancy Gauge, chỉnh ngưỡng mật độ & biểu đồ 15p
-│           ├── ViolationsPage.tsx   # Frame 3 — Vượt đèn đỏ, Evidence Card 2 ảnh & bảng lịch sử vi phạm
-│           └── AccidentSOSPage.tsx  # Frame 4 — Tai nạn, Modal SOS đếm ngược 15s & Nhật ký phản hồi tự động
-│
-├── utils/
-│   ├── video_stream.py              # Đọc luồng đa nguồn (Local Video, YouTube Live yt-dlp, RTSP, Webcam)
-│   ├── roi_selector.py              # Vẽ & quản lý vùng ROI theo Video ROI ID (CLI & dùng chung với Backend)
-│   ├── visualizer.py                # Vẽ Bounding Box, quỹ đạo, Dashboard HUD
-│   └── config.py                    # Cấu hình đường dẫn model, ngưỡng mặc định, bảng màu
-│
-└── skill/
-    └── Instructions.md              # Tài liệu kiến trúc tổng thể & nguyên tắc Event-Driven
+├── backend/                # FastAPI, WebSocket, SQLite ORM, Celery Worker, 3 Telegram Bots, Excel/CSV Export
+├── core/
+│   ├── detection/          # VehicleDetector (YOLO26m) & VehicleTracker (ByteTrack)
+│   ├── analytics/          # FlowCounter (PCU đa làn, cửa sổ 60s, Hysteresis)
+│   └── event_handlers/
+│       ├── license_plate_detector/   # Bắt lỗi vượt đèn đỏ, YOLOv8n biển số, PaddleOCR + lọc 0/8
+│       └── accident_check/           # RF-DETR FP16 + Heuristics + Peak-Frame capture
+├── frontend/               # React 19 + TypeScript + Tailwind CSS (Home, Overview, Flow, Violations, Accident)
+├── models/tracker/         # Cấu hình ByteTrack (bytetrack.yaml)
+├── utils/                  # Đa nguồn video (Local Video / URL / RTSP), lưu/nạp ROI theo Video ID
+└── demo/                   # Minh họa vận hành hệ thống (GIF & HD Highlight)
 ```
 
 ---
 
-## 🔗 Tài liệu liên quan
+## Cài đặt & Tài liệu chi tiết
 
 - **Kiến trúc tổng thể & Nguyên tắc Event-Driven:** [skill/Instructions.md](skill/Instructions.md)
-- **Hướng dẫn cài đặt & Lệnh chạy đầy đủ (CLI + Backend + Frontend + Excel):** [run.md](run.md)
+- **Hướng dẫn cài đặt môi trường & Lệnh chạy đầy đủ (Backend + Frontend + Worker):** [run.md](run.md)
+
+### Khởi chạy nhanh
+
+```bash
+# 1. Cài đặt phụ thuộc Backend & chạy máy chủ FastAPI
+pip install -r requirements.txt
+uvicorn backend.main_api:app --host 0.0.0.0 --port 8000 --reload
+
+# 2. Chạy giao diện Dashboard (Frontend)
+cd frontend
+npm install
+npm run dev
+```

@@ -24,7 +24,7 @@ interface DrawRoiModalProps {
   onSaved: (kind: "roi" | "red_light") => void;
 }
 
-const ZONE_HEX_COLORS = ["#00E5FF", "#E1FF25", "#FF64DA", "#10B981", "#F59E0B", "#4C6BFF"];
+const ZONE_HEX_COLORS = ["#38BDF8", "#F59E0B", "#10B981", "#A78BFA", "#F43F5E", "#60A5FA"];
 
 export function DrawRoiModal({ open, onClose, source, activeMode, onSaved }: DrawRoiModalProps) {
   const [drawTab, setDrawTab] = useState<"roi" | "red_light">(
@@ -65,7 +65,7 @@ export function DrawRoiModal({ open, onClose, source, activeMode, onSaved }: Dra
     setDragTarget(null);
 
     if (!source) {
-      setError("Hãy chọn một Video cục bộ hoặc link YouTube Live trước khi vẽ ROI.");
+      setError("Hãy chọn một Video cục bộ hoặc link URL trước khi vẽ ROI.");
       return;
     }
 
@@ -312,7 +312,7 @@ export function DrawRoiModal({ open, onClose, source, activeMode, onSaved }: Dra
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#24242E] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <Layers className="h-4 w-4 text-[#E1FF25]" />
+            <Layers className="h-4 w-4 text-[#E4E4E7]" />
             <div>
               <h3 className="text-sm font-bold text-white">
                 Công cụ Vẽ Vùng ROI &amp; Vạch Dừng Đèn Đỏ (Tương tác trực tiếp)
@@ -380,7 +380,7 @@ export function DrawRoiModal({ open, onClose, source, activeMode, onSaved }: Dra
                 onClick={handleAddZone}
                 className="flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/15"
               >
-                <Plus className="h-3 w-3 text-[#E1FF25]" />
+                <Plus className="h-3 w-3 text-white" />
                 Thêm Zone
               </button>
             </div>
@@ -390,7 +390,7 @@ export function DrawRoiModal({ open, onClose, source, activeMode, onSaved }: Dra
                 onClick={() => setRedSubMode("stop_line")}
                 className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
                   redSubMode === "stop_line"
-                    ? "border-[#FF2E54] bg-[#FF2E54]/20 text-white"
+                    ? "border-red-500/40 bg-red-500/15 text-red-200"
                     : "border-[#24242E] bg-[#111116] text-[#A1A1AA]"
                 }`}
               >
@@ -398,7 +398,7 @@ export function DrawRoiModal({ open, onClose, source, activeMode, onSaved }: Dra
               </button>
               <button
                 onClick={handleHorizontalPreset}
-                className="flex items-center gap-1 rounded-lg border border-[#E1FF25]/40 bg-[#E1FF25]/10 px-2.5 py-1 text-[11px] font-bold text-[#E1FF25] hover:bg-[#E1FF25]/20"
+                className="flex items-center gap-1 rounded-lg border border-white/20 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/[0.12]"
                 title="Tạo nhanh vạch dừng nằm ngang giữa đường rồi kéo chỉnh 2 đầu S1/S2"
               >
                 <Minus className="h-3 w-3" />
@@ -419,7 +419,7 @@ export function DrawRoiModal({ open, onClose, source, activeMode, onSaved }: Dra
                   type="checkbox"
                   checked={allowRightTurn}
                   onChange={(e) => setAllowRightTurn(e.target.checked)}
-                  className="accent-[#E1FF25]"
+                  className="accent-white"
                 />
                 Cho phép rẽ phải
               </label>
@@ -441,7 +441,7 @@ export function DrawRoiModal({ open, onClose, source, activeMode, onSaved }: Dra
                 else if (redSubMode === "stop_line") setStopLine([]);
                 else setRightTurnZone([]);
               }}
-              className="flex items-center gap-1 rounded-lg border border-[#FF2E54]/40 bg-[#FF2E54]/10 px-2.5 py-1 text-[11px] font-semibold text-[#FF8DA1] hover:bg-[#FF2E54]/20"
+              className="flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-500/20"
             >
               <Trash2 className="h-3 w-3" />
               Xóa vùng này
@@ -728,7 +728,7 @@ export function DrawRoiModal({ open, onClose, source, activeMode, onSaved }: Dra
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#24242E] bg-[#0A0A0E] px-5 py-3">
           <div className="text-[11px]">
             {error ? (
-              <span className="text-[#FF8DA1]">{error}</span>
+              <span className="text-red-400">{error}</span>
             ) : notice ? (
               <span className="flex items-center gap-1 text-[#34D399]">
                 <Check className="h-3.5 w-3.5" />

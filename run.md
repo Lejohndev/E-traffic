@@ -94,6 +94,7 @@ Video kết quả nhận diện biển số được lưu tự động tại: `d
 ### 6. Chạy nhận luồng Stream đa nguồn (Webcam / RTSP / HTTP / HLS / Video File)
 
 Cả 3 module (`flow_counter`, `accident_check`, `license_plate_detector`) đều hỗ trợ tham số `--source` (hoặc `--video`) để lấy luồng từ nhiều nguồn khác nhau:
+
 - **Webcam:** `--source 0` hoặc `--source webcam:0`
 - **Camera IP (RTSP):** `--source "rtsp://user:pass@192.168.1.10:554/stream1"`
 - **HTTP / MJPEG / HLS (.m3u8):** `--source "http://example.com/live/stream.m3u8"`
@@ -135,7 +136,7 @@ Chạy tại thư mục gốc `d:\ĐỒ ÁN TỐT NGHIỆP\Core`:
 python -m pip install -r requirements.txt
 ```
 
-*(Tùy chọn)* Tạo file `.env` từ mẫu `.env.example` nếu muốn điền API key thật của **Twilio (gọi 115)** hoặc **Telegram Bot (nhóm CSGT)** — nếu bỏ trống, hệ thống tự động chạy chế độ **Mock/Demo** ghi log đầy đủ mà không tốn phí:
+_(Tùy chọn)_ Tạo file `.env` từ mẫu `.env.example` nếu muốn điền API key thật của **Twilio (gọi 115)** hoặc **Telegram Bot (nhóm CSGT)** — nếu bỏ trống, hệ thống tự động chạy chế độ **Mock/Demo** ghi log đầy đủ mà không tốn phí:
 
 ```powershell
 Copy-Item .env.example .env
@@ -153,39 +154,24 @@ npm.cmd install
 ### Bước 3: Khởi chạy đồng thời Backend & Frontend (2 cửa sổ Terminal)
 
 **Terminal 1 — FastAPI Backend** (tại `d:\ĐỒ ÁN TỐT NGHIỆP\Core`):
-```powershell
-python -m uvicorn backend.main_api:app --host 127.0.0.1 --port 8000 --reload
-```
+
 - Swagger API Docs: `http://127.0.0.1:8000/docs`
 - Kiểm tra trạng thái hệ thống: `http://127.0.0.1:8000/api/health`
 - Luồng Video MJPEG trực tiếp: `http://127.0.0.1:8000/api/stream/video`
 - WebSocket Telemetry thời gian thực: `ws://127.0.0.1:8000/ws/telemetry`
 
-**Terminal 2 — React Frontend** (tại `d:\ĐỒ ÁN TỐT NGHIỆP\Core\frontend`):
+\*_Terminal 2 — run app_ (tại `d:\ĐỒ ÁN TỐT NGHIỆP\Core\frontend`):
+
 ```powershell
-npm.cmd run dev
+npm.cmd run electron:dev
 ```
-- Mở trình duyệt tại: **`http://127.0.0.1:5173/`**
-
-**Terminal 3 *(Tùy chọn)* — Celery Worker** (chỉ cần khi bạn đã cài và bật Redis Server; nếu không chạy, Backend tự động fallback sang FastAPI `BackgroundTasks`):
-```powershell
-celery -A backend.celery_worker.celery_app worker --loglevel=info --pool=solo
-```
-
-> **Xử lý lỗi `WinError 10013` trên Windows:** Nếu cổng `8000` đang bị chiếm hoặc Windows Hyper-V giữ cổng, hãy tắt các tiến trình `uvicorn` cũ đang chạy nền, hoặc đổi sang `--port 8001` và cập nhật `8000` → `8001` trong `frontend/vite.config.ts`.
-
-### Quy trình sử dụng nhanh trên Giao diện Web
-1. Tại **Left Sidebar**, chọn nhanh video trong mục **Video cục bộ** (những video từng vẽ ROI sẽ có dấu **`✓ [ROI]`**) hoặc bấm **`Tải Video / Dán link YT`** để kéo-thả video mới / dán link YouTube Live.
-2. Sau khi kéo-thả video, chọn **1 trong 2 thao tác**:
-   - **`Vẽ Draw ROI`**: Mở bảng vẽ đa giác ROI (Multi-Zone) hoặc Vạch dừng đèn đỏ (2 điểm) + Vùng rẽ phải trực tiếp trên khung hình gốc; lưu tự động theo **Video ROI ID** để lần sau tự nhận diện lại.
-   - **`Chạy AI luôn`**: Bắt đầu chạy ngay phân hệ đang mở (tự động nạp ROI đã lưu nếu có).
-3. Chuyển đổi giữa **4 phân hệ độc lập** (`Tổng quan`, `Lưu lượng & Ùn tắc`, `Vi phạm & Biển số`, `Tai nạn & SOS`) — mỗi khi chuyển tab, hệ thống tự động dừng phân hệ cũ để tối ưu GPU/CPU.
 
 ---
 
 ## 📊 8. Xuất Báo Cáo Excel & Xem Dữ Liệu SQLite (`data/etraffic.db`)
 
 ### Xuất toàn bộ 5 bảng dữ liệu ra file Excel (6 sheet định dạng sẵn)
+
 - **Cách 1 — Chạy lệnh CLI** (lưu ra `data/exports/etraffic_report.xlsx`):
   ```powershell
   python backend/services/excel_export.py
@@ -194,6 +180,12 @@ celery -A backend.celery_worker.celery_app worker --loglevel=info --pool=solo
   Mở `http://127.0.0.1:8000/api/export/excel`
 
 ### Kiểm tra nhanh số lượng bản ghi các bảng trong SQLite bằng Python
+
 ```powershell
 python -c "from backend.database import SessionLocal; from backend.models import *; db=SessionLocal(); print({m.__tablename__: db.query(m).count() for m in [Camera, Violation, AccidentIncident, TrafficMetric, DispatchLog]}); db.close()"
 ```
+
+2. Xem chi tiết danh sách Vi phạm vượt đèn đỏ & Tai nạn mới nhất
+   python -c "import sqlite3; c=sqlite3.connect('data/etraffic.db'); print('--- VIOLATIONS ---'); [print(r) for r in c.execute('SELECT id, track_id, license_plate, vehicle_type, ocr_confidence, status, occurred_at FROM violations ORDER BY id DESC LIMIT 20')]; print('--- ACCIDENTS ---'); [print(r) for r in c.execute('SELECT id, location_name, status, detected_at FROM accident_incidents ORDER BY id DESC LIMIT 10')]; c.close()"
+3. xóa data
+   python -c "import sqlite3, os; c=sqlite3.connect('data/etraffic.db'); cur=c.cursor(); ts=['violations','dispatch_logs','accident_incidents','traffic_metrics']; [cur.execute('DELETE FROM '+t) for t in ts]; c.commit(); cur.execute('VACUUM'); c.close(); p='data/lincense_data/red_light_violations.csv'; os.path.exists(p) and (lines:=open(p,encoding='utf-8-sig').readlines()) and open(p,'w',encoding='utf-8-sig',newline='').write(lines[0]); print('Da xoa sach data lich su!')"

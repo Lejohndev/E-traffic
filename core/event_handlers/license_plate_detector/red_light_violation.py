@@ -550,20 +550,14 @@ def _detect_plate_on_vehicle(
 
     abs_x1, abs_y1, abs_x2, abs_y2, best_conf = best_candidate
 
-    margin = 8
+    margin = 4
     cx1, cy1 = max(0, abs_x1 - margin), max(0, abs_y1 - margin)
     cx2, cy2 = min(w_f, abs_x2 + margin), min(h_f, abs_y2 + margin)
     plate_crop = frame[cy1:cy2, cx1:cx2]
     if plate_crop.size == 0:
         return None
 
-    ph, _ = plate_crop.shape[:2]
-    if ph < 80:
-        plate_for_ocr = cv2.resize(plate_crop, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
-    else:
-        plate_for_ocr = plate_crop
-
-    text, text_score = _safe_read_plate_ocr(plate_for_ocr)
+    text, text_score = _safe_read_plate_ocr(plate_crop)
     rel_bbox = (
         max(0.0, min(1.0, (abs_x1 - vx1) / vw)),
         max(0.0, min(1.0, (abs_y1 - vy1) / vh)),
@@ -761,6 +755,29 @@ def _deduplicate_nested_vehicles(
     return kept
 
 
+def _fast_vehicle_in_zone(
+    bbox: List[float],
+    polygon: Optional[np.ndarray],
+    zone_aabb: Optional[Tuple[int, int, int, int]],
+) -> bool:
+    """
+    Kiểm tra siêu nhanh (O(1) AABB pre-filter + tối đa 3 điểm) xem xe đang xem xét vi phạm
+    có đi vào vùng cho vượt hay không — đảm bảo giữ FPS cao.
+    """
+    if polygon is None or zone_aabb is None:
+        return False
+    x1, y1, x2, y2 = bbox
+    zx1, zy1, zx2, zy2 = zone_aabb
+    if x2 < zx1 or x1 > zx2 or y2 < zy1 or y1 > zy2:
+        return False
+    cx, cy = (x1 + x2) * 0.5, (y1 + y2) * 0.5
+    if cv2.pointPolygonTest(polygon, (cx, cy), False) >= 0:
+        return True
+    if cv2.pointPolygonTest(polygon, (cx, y2), False) >= 0:
+        return True
+    return cv2.pointPolygonTest(polygon, (cx, y1), False) >= 0
+
+
 def _is_turning_right(
     cross_pt: Tuple[float, float],
     curr_pt: Tuple[float, float],
@@ -788,6 +805,7 @@ def _is_turning_right(
 
 def stream_red_light_violation(
     source: Optional[Union[str, int]] = None,
+    roi_source: Optional[Union[str, int]] = None,
     stop_line: Optional[List[Tuple[int, int]]] = None,
     stop_line_ratio: float = 0.594,
     stop_line_y: Optional[int] = None,
@@ -820,10 +838,11 @@ def stream_red_light_violation(
     live_mode = is_live_stream(resolved_src)
     device = 0 if torch.cuda.is_available() else "cpu"
 
-    # Nạp hoặc vẽ vạch dừng & vùng rẽ phải theo Video ID
+    # Nạp hoặc vẽ vạch dừng & vùng rẽ phải theo Video ID (ưu tiên roi_source gốc cho link YouTube)
+    roi_key_src = roi_source if roi_source is not None else resolved_src
     cfg_loaded = None
     if draw_line or redraw_line:
-        cfg_loaded = select_red_light_config_interactive(resolved_src, force_redraw=redraw_line)
+        cfg_loaded = select_red_light_config_interactive(roi_key_src, force_redraw=redraw_line)
 
     vehicle_model = YOLO(vehicle_model_path)
     plate_model = YOLO(plate_model_path)
@@ -833,7 +852,7 @@ def stream_red_light_violation(
     fps = stream.fps
 
     if cfg_loaded is None and stop_line is None and stop_line_y is None:
-        cfg_loaded = load_red_light_config(resolved_src, target_size=(width, height))
+        cfg_loaded = load_red_light_config(roi_key_src, target_size=(width, height))
 
     if stop_line is not None and len(stop_line) == 2:
         sl_p1, sl_p2 = (int(stop_line[0][0]), int(stop_line[0][1])), (int(stop_line[1][0]), int(stop_line[1][1]))
@@ -846,8 +865,20 @@ def stream_red_light_violation(
     if right_turn_zone is None and cfg_loaded is not None:
         right_turn_zone = cfg_loaded.get("right_turn_zone")
 
-    effective_allow_rt = bool(allow_right_turn or (right_turn_zone is not None and len(right_turn_zone) >= 3))
-    confirm_delay_frames = max(3, int(fps * right_turn_confirm_sec)) if effective_allow_rt else 0
+    has_exempt_zone = right_turn_zone is not None and len(right_turn_zone) >= 3
+    exempt_zone_aabb: Optional[Tuple[int, int, int, int]] = None
+    if has_exempt_zone and right_turn_zone is not None:
+        exempt_zone_aabb = (
+            int(right_turn_zone[:, 0].min()),
+            int(right_turn_zone[:, 1].min()),
+            int(right_turn_zone[:, 0].max()),
+            int(right_turn_zone[:, 1].max()),
+        )
+    effective_allow_rt = bool(allow_right_turn or has_exempt_zone)
+    # Nếu có vẽ vùng cho vượt (rẽ trái / rẽ phải), chờ tối đa 5.0s trước khi chốt vi phạm
+    # để chắc chắn xe không đi vào vùng cho vượt rồi mới ghi DB & gửi thông báo Telegram
+    effective_confirm_sec = max(float(right_turn_confirm_sec), 5.0) if has_exempt_zone else float(right_turn_confirm_sec)
+    confirm_delay_frames = max(3, int(fps * effective_confirm_sec)) if effective_allow_rt else 0
 
     tl_detector = TrafficLightDetector(
         vehicle_model=vehicle_model,
@@ -860,10 +891,31 @@ def stream_red_light_violation(
     # Trạng thái theo dõi phương tiện
     prev_foot_pt: Dict[int, Tuple[float, float]] = {}
     plate_cache: Dict[int, Dict[str, Any]] = {}
-    pending_violators: Dict[int, Dict[str, Any]] = {}  # Chờ xác nhận có rẽ phải không khi allow_right_turn=True
-    exempted_right_turn: Set[int] = set()              # Xe đã được miễn trừ do rẽ phải hợp lệ
+    plate_votes: Dict[int, Dict[str, float]] = {}       # Bầu chọn đa khung hình: tid -> {plate_text: total_weight}
+    plate_read_counts: Dict[int, int] = {}              # Số lần đã đọc OCR thành công của từng tid
+    last_ocr_frame: Dict[int, int] = {}                 # Giãn cách khung hình chạy OCR để giữ FPS cao
+    pending_violators: Dict[int, Dict[str, Any]] = {}  # Chờ xác nhận có đi vào vùng cho vượt không
+    exempted_right_turn: Set[int] = set()              # Xe đã được miễn trừ do đi vào vùng cho vượt
     violators: Dict[int, Dict[str, Any]] = {}
     violation_counter = 0
+
+    def _plate_rank(text: Optional[str], score: float, v_type: str) -> float:
+        if not text or text == "UNREAD":
+            return 0.0
+        alnum = "".join(c for c in text if c.isascii() and c.isalnum())
+        n = len(alnum)
+        # Xe máy VN luôn có 8 ký tự (biển 4 số: 75-H18965) hoặc 9 ký tự (biển 5 số: 75-G107682)
+        if v_type == "motorcycle":
+            if n == 9:
+                return score * 1.30
+            if n == 8:
+                return score * 1.15
+            return score * 0.55
+        if n in (8, 9):
+            return score * 1.20
+        if n == 7:
+            return score * 1.05
+        return score * 0.60
 
     os.makedirs(snapshot_dir, exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(violations_csv_path)), exist_ok=True)
@@ -872,12 +924,72 @@ def stream_red_light_violation(
     plate_zone_top = max(0, int(line_mid_y - height * 0.35))
     plate_zone_bot = min(height, int(line_mid_y + height * 0.35))
 
+    csv_fieldnames = [
+        "violation_id",
+        "frame_nmr",
+        "time_sec",
+        "track_id",
+        "vehicle_type",
+        "light_state",
+        "license_number",
+        "license_score",
+        "vehicle_bbox",
+        "plate_bbox",
+        "snapshot_path",
+    ]
+
+    def _flush_violations_csv() -> None:
+        with open(violations_csv_path, "w", newline="", encoding="utf-8") as f:
+            writer_csv = csv.DictWriter(f, fieldnames=csv_fieldnames, extrasaction="ignore")
+            writer_csv.writeheader()
+            for rec in violators.values():
+                writer_csv.writerow(rec)
+
+    def _revoke_violation(tid: int) -> bool:
+        """Hủy sai phạm của xe đã vượt đèn đỏ nhưng sau đó đi vào vùng cho vượt (rẽ trái/rẽ phải)."""
+        rec = violators.pop(tid, None)
+        exempted_right_turn.add(tid)
+        if rec is None:
+            return False
+        snap_path = rec.get("snapshot_path")
+        if snap_path and os.path.exists(snap_path):
+            try:
+                os.remove(snap_path)
+            except OSError:
+                pass
+            plate_snap = snap_path.replace(f"_f{rec.get('frame_nmr')}.jpg", "_plate.jpg")
+            if plate_snap != snap_path and os.path.exists(plate_snap):
+                try:
+                    os.remove(plate_snap)
+                except OSError:
+                    pass
+        _flush_violations_csv()
+        return True
+
+    def _plate_crop_quality(crop: Optional[np.ndarray]) -> float:
+        """Đo chất lượng ảnh crop biển số (diện tích × độ nét Laplacian) để ưu tiên frame gần/rõ nét nhất."""
+        if crop is None or crop.size == 0:
+            return 0.2
+        ch, cw = crop.shape[:2]
+        area_factor = min(3.5, max(0.25, (ch * cw) / 2500.0))
+        try:
+            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+            sharp = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        except Exception:
+            sharp = 100.0
+        sharp_factor = min(2.5, max(0.25, sharp / 150.0))
+        return area_factor * sharp_factor
+
     def _commit_violation(tid: int, cand: Dict[str, Any]) -> Dict[str, Any]:
         nonlocal violation_counter
         violation_counter += 1
         c_plate = plate_cache.get(tid) or cand.get("plate_info")
         plate_text = (c_plate.get("text") if c_plate else None) or "UNREAD"
         plate_score = (c_plate.get("text_score") if c_plate else 0.0) or 0.0
+        # Ưu tiên kết quả OCR đọc trực tiếp từ chính ảnh crop nét nhất (best_quality) nếu đạt độ tin cậy >= 0.88
+        if c_plate and c_plate.get("best_text") and float(c_plate.get("best_text_score", 0.0)) >= 0.88:
+            plate_text = str(c_plate["best_text"])
+            plate_score = float(c_plate["best_text_score"])
         plate_bbox = (c_plate.get("bbox") if c_plate else [0, 0, 0, 0])
         vx1, vy1, vx2, vy2 = cand["vehicle_bbox"]
         f_idx = cand["frame_nmr"]
@@ -896,11 +1008,17 @@ def stream_red_light_violation(
             (0, 0, 255),
             3,
         )
-        cv2.imwrite(snap_path, ev_img)
+        ok_ev, ev_buf = cv2.imencode(".jpg", ev_img, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+        if ok_ev:
+            with open(snap_path, "wb") as f_ev:
+                f_ev.write(ev_buf.tobytes())
 
         if c_plate is not None and c_plate.get("crop") is not None:
             crop_name = f"violation_{violation_counter:03d}_id{tid}_plate.jpg"
-            cv2.imwrite(os.path.join(snapshot_dir, crop_name), c_plate["crop"])
+            ok_cr, cr_buf = cv2.imencode(".jpg", c_plate["crop"], [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+            if ok_cr:
+                with open(os.path.join(snapshot_dir, crop_name), "wb") as f_cr:
+                    f_cr.write(cr_buf.tobytes())
 
         record = {
             "violation_id": violation_counter,
@@ -911,11 +1029,13 @@ def stream_red_light_violation(
             "light_state": "RED",
             "license_number": plate_text,
             "license_score": round(float(plate_score), 4),
+            "best_quality": float(c_plate.get("best_quality", 0.0)) if c_plate else 0.0,
             "vehicle_bbox": f"[{int(vx1)} {int(vy1)} {int(vx2)} {int(vy2)}]",
             "plate_bbox": f"[{int(plate_bbox[0])} {int(plate_bbox[1])} {int(plate_bbox[2])} {int(plate_bbox[3])}]",
             "snapshot_path": snap_path,
         }
         violators[tid] = record
+        _flush_violations_csv()
         return record
 
     try:
@@ -923,6 +1043,8 @@ def stream_red_light_violation(
             t0 = time.time()
             raw_frame = frame.copy()
             new_violations: List[Dict[str, Any]] = []
+            updated_violations: List[Dict[str, Any]] = []
+            revoked_track_ids: List[int] = []
             active_tids_this_frame: Set[int] = set()
 
             # 1. Xác định trạng thái đèn giao thông (RED / YELLOW / GREEN)
@@ -955,7 +1077,7 @@ def stream_red_light_violation(
                 top_rt = right_turn_zone[int(np.argmin(right_turn_zone[:, 1]))]
                 cv2.putText(
                     frame,
-                    "RIGHT TURN ALLOWED",
+                    "EXEMPT ZONE (ALLOWED)",
                     (max(10, int(top_rt[0]) - 60), max(28, int(top_rt[1]) - 8)),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.65,
@@ -1027,10 +1149,10 @@ def stream_red_light_violation(
 
                     # Kiểm tra cắt vạch dừng (hỗ trợ mọi vạch ngang hoặc chéo)
                     crossed = False
-                    if tid in prev_foot_pt:
-                        prev_pt = prev_foot_pt[tid]
-                        if _segments_intersect(prev_pt, foot_pt, sl_p1, sl_p2):
-                            dy = foot_pt[1] - prev_pt[1]
+                    prev_pt_before = prev_foot_pt.get(tid)
+                    if prev_pt_before is not None:
+                        if _segments_intersect(prev_pt_before, foot_pt, sl_p1, sl_p2):
+                            dy = foot_pt[1] - prev_pt_before[1]
                             if direction == "up" and dy < 0:
                                 crossed = True
                             elif direction == "down" and dy > 0:
@@ -1040,12 +1162,21 @@ def stream_red_light_violation(
 
                     prev_foot_pt[tid] = foot_pt
 
-                    # Event-Driven OCR: đọc biển số khi xe đi qua vùng vạch dừng
+                    # Event-Driven OCR đa khung hình: giữ nguyên độ chính xác cao nhất
                     cached_plate = plate_cache.get(tid)
                     current_plate_bbox: Optional[List[int]] = None
+                    cached_txt = cached_plate.get("text") if cached_plate else None
+                    cached_alnum_len = len("".join(c for c in (cached_txt or "") if c.isalnum()))
+                    min_expected_len = 8 if v_type == "motorcycle" else 7
                     need_ocr = (
                         plate_zone_top <= foot_pt[1] <= plate_zone_bot
-                        and (cached_plate is None or not cached_plate.get("text") or cached_plate.get("text_score", 0.0) < 0.85)
+                        and (
+                            cached_plate is None
+                            or not cached_txt
+                            or cached_alnum_len < min_expected_len
+                            or plate_read_counts.get(tid, 0) < 3
+                            or cached_plate.get("text_score", 0.0) < 0.92
+                        )
                     )
                     if need_ocr or (crossed and light_state == "RED"):
                         p_info = _detect_plate_on_vehicle(
@@ -1059,19 +1190,66 @@ def stream_red_light_violation(
                         )
                         if p_info is not None:
                             current_plate_bbox = p_info["bbox"]
-                            old_score = cached_plate.get("text_score", -1.0) if cached_plate else -1.0
-                            new_score = p_info.get("text_score", 0.0) if p_info.get("text") else 0.0
+                            new_txt = p_info.get("text")
+                            new_score = float(p_info.get("text_score", 0.0)) if new_txt else 0.0
+
+                            crop_q = _plate_crop_quality(p_info.get("crop"))
+                            if new_txt:
+                                plate_read_counts[tid] = plate_read_counts.get(tid, 0) + 1
+                                votes = plate_votes.setdefault(tid, {})
+                                # Bầu chọn có trọng số theo chất lượng ảnh crop (diện tích × độ nét):
+                                # tránh các frame mờ ở xa (nhầm 8 -> 0) áp đảo frame cận cảnh rõ nét
+                                votes[new_txt] = votes.get(new_txt, 0.0) + (_plate_rank(new_txt, new_score, v_type) * crop_q)
+
                             if cached_plate is None:
+                                p_info["best_quality"] = crop_q if new_txt else 0.0
+                                p_info["best_text"] = new_txt
+                                p_info["best_text_score"] = new_score
                                 plate_cache[tid] = p_info
                             else:
-                                # Luôn cập nhật tọa độ tương đối mới nhất để khung biển số bám sát xe
                                 cached_plate["bbox"] = p_info["bbox"]
                                 cached_plate["rel_bbox"] = p_info["rel_bbox"]
-                                if (p_info.get("text") and new_score >= old_score) or (
-                                    not cached_plate.get("text") and p_info["bbox_score"] > cached_plate.get("bbox_score", 0.0)
-                                ):
-                                    cached_plate["text"] = p_info["text"]
-                                    cached_plate["text_score"] = p_info["text_score"]
+                                if new_txt:
+                                    old_best_q = float(cached_plate.get("best_quality", 0.0))
+                                    old_best_txt = cached_plate.get("best_text")
+                                    old_best_len = len("".join(ch for ch in (old_best_txt or "") if ch.isalnum()))
+                                    new_len = len("".join(ch for ch in new_txt if ch.isalnum()))
+                                    new_rank = _plate_rank(new_txt, new_score, v_type)
+
+                                    # Chọn ảnh crop tốt nhất dựa trên ĐỘ ĐẦY ĐỦ KÝ TỰ + CHẤT LƯỢNG ẢNH (crop_q),
+                                    # KHÔNG để ảnh mờ có điểm score ảo (0.98 nhầm 8->0) đè ảnh cận cảnh rõ nét (0.91 đọc đúng 8)
+                                    is_better_crop = (
+                                        (new_len >= min_expected_len and old_best_len < min_expected_len and new_score >= 0.80)
+                                        or (new_len >= old_best_len and new_score >= 0.85 and crop_q > old_best_q)
+                                        or (not old_best_txt)
+                                    )
+                                    if is_better_crop:
+                                        cached_plate["best_quality"] = crop_q
+                                        cached_plate["best_text"] = new_txt
+                                        cached_plate["best_text_score"] = new_score
+                                        cached_plate["bbox_score"] = p_info["bbox_score"]
+                                        cached_plate["crop"] = p_info["crop"]
+
+                                    votes = plate_votes.get(tid, {})
+                                    best_voted_txt = max(votes, key=votes.get) if votes else new_txt
+
+                                    # Nếu ảnh crop nét nhất đạt độ tin cậy >= 0.88 & đủ ký tự -> ưu tiên tuyệt đối kết quả từ ảnh nét nhất
+                                    best_crop_txt = cached_plate.get("best_text")
+                                    best_crop_sc = float(cached_plate.get("best_text_score", 0.0))
+                                    best_crop_len = len("".join(ch for ch in (best_crop_txt or "") if ch.isalnum()))
+                                    if best_crop_txt and best_crop_sc >= 0.88 and best_crop_len >= min_expected_len:
+                                        cached_plate["text"] = best_crop_txt
+                                        cached_plate["text_score"] = best_crop_sc
+                                    else:
+                                        old_rank = _plate_rank(cached_plate.get("text"), float(cached_plate.get("text_score", 0.0)), v_type)
+                                        if best_voted_txt == new_txt or new_rank >= old_rank:
+                                            cached_plate["text"] = best_voted_txt
+                                            cached_plate["text_score"] = (
+                                                max(new_score, float(cached_plate.get("text_score", 0.0)))
+                                                if best_voted_txt == cached_plate.get("text")
+                                                else new_score
+                                            )
+                                elif not cached_plate.get("text") and p_info["bbox_score"] > cached_plate.get("bbox_score", 0.0):
                                     cached_plate["bbox_score"] = p_info["bbox_score"]
                                     cached_plate["crop"] = p_info["crop"]
                             cached_plate = plate_cache[tid]
@@ -1083,17 +1261,19 @@ def stream_red_light_violation(
                         if current_plate_bbox is not None:
                             cached_plate["bbox"] = current_plate_bbox
 
-                    # Xử lý xe vừa cắt vạch dừng khi đèn ĐỎ
+                    # CHỈ xét vùng cho vượt đối với xe ĐANG TRONG QUÁ TRÌNH XEM XÉT vượt đèn đỏ
+                    # (vừa vượt vạch khi đèn đỏ, đang ở hàng chờ pending_violators, hoặc đã bị đánh dấu violators).
+                    # Các phương tiện khác KHÔNG kiểm tra vùng cho vượt và KHÔNG nhận EXEMPT OK.
                     if crossed and light_state == "RED" and tid not in violators and tid not in pending_violators and tid not in exempted_right_turn:
-                        # Nếu có vùng rẽ phải và xe đã nằm trong vùng rẽ phải -> miễn trừ ngay!
-                        if effective_allow_rt and _point_in_polygon(foot_pt, right_turn_zone):
+                        if effective_allow_rt and has_exempt_zone and _fast_vehicle_in_zone([x1, y1, x2, y2], right_turn_zone, exempt_zone_aabb):
                             exempted_right_turn.add(tid)
-                            print(f"  [EXEMPT - RIGHT TURN ZONE] Frame {idx} | ID #{tid} ({v_type})")
+                            print(f"  [EXEMPT - ALLOWED ZONE] Frame {idx} | ID #{tid} ({v_type})")
                         elif effective_allow_rt and confirm_delay_frames > 0:
-                            # Đưa vào hàng chờ xác thực (~0.8s) xem xe có rẽ phải hay đi thẳng vượt đèn đỏ
                             pending_violators[tid] = {
                                 "frame_nmr": idx,
+                                "last_seen_idx": idx,
                                 "cross_pt": foot_pt,
+                                "last_pt": foot_pt,
                                 "vehicle_type": v_type,
                                 "vehicle_bbox": [x1, y1, x2, y2],
                                 "raw_frame": raw_frame.copy(),
@@ -1109,28 +1289,51 @@ def stream_red_light_violation(
                             })
                             new_violations.append(rec)
 
-                    # Kiểm tra các xe đang chờ xác thực rẽ phải (pending_violators)
+                    # Chỉ kiểm tra vùng cho vượt cho các xe đang trong quá trình xem xét (pending_violators)
                     if tid in pending_violators:
                         cand = pending_violators[tid]
-                        if _point_in_polygon(foot_pt, right_turn_zone) or _is_turning_right(
+                        cand["last_seen_idx"] = idx
+                        cand["last_pt"] = foot_pt
+                        in_exempt = has_exempt_zone and _fast_vehicle_in_zone([x1, y1, x2, y2], right_turn_zone, exempt_zone_aabb)
+                        exempt_by_dir = (not has_exempt_zone) and _is_turning_right(
                             cand["cross_pt"], foot_pt, direction, width
-                        ):
+                        )
+                        if in_exempt or exempt_by_dir:
                             exempted_right_turn.add(tid)
                             del pending_violators[tid]
-                            print(f"  [EXEMPT - RIGHT TURN OK] Frame {idx} | ID #{tid} ({v_type})")
+                            print(f"  [CANCELLED - ENTERED EXEMPT ZONE] Frame {idx} | ID #{tid} ({v_type})")
                         elif (idx - cand["frame_nmr"]) >= confirm_delay_frames:
                             rec = _commit_violation(tid, cand)
                             new_violations.append(rec)
                             del pending_violators[tid]
 
-                    # Cập nhật biển số nét hơn cho xe đã xác nhận vi phạm
+                    # Hoặc xe đã lỡ đánh dấu vi phạm nhưng sau đó đi vào vùng cho vượt -> hủy sai phạm & xóa khỏi DB
+                    elif tid in violators and has_exempt_zone:
+                        if _fast_vehicle_in_zone([x1, y1, x2, y2], right_turn_zone, exempt_zone_aabb):
+                            if _revoke_violation(tid):
+                                revoked_track_ids.append(tid)
+                                print(f"  [REVOKED VIOLATION - EXEMPT ZONE] Frame {idx} | ID #{tid} ({v_type})")
+
+                    # Cập nhật biển số nét/đầy đủ hơn cho xe đã xác nhận vi phạm & đẩy lên Backend cập nhật DB
                     if tid in violators and cached_plate and cached_plate.get("text"):
-                        if (
-                            violators[tid]["license_number"] == "UNREAD"
-                            or cached_plate.get("text_score", 0.0) > violators[tid]["license_score"]
+                        cur_v_plate = violators[tid]["license_number"]
+                        cur_v_score = float(violators[tid]["license_score"])
+                        cur_v_q = float(violators[tid].get("best_quality", 0.0))
+                        cand_txt = cached_plate["text"]
+                        cand_score = float(cached_plate.get("text_score", 0.0))
+                        cand_q = float(cached_plate.get("best_quality", 0.0))
+                        cur_len = len("".join(ch for ch in cur_v_plate if ch.isalnum())) if cur_v_plate != "UNREAD" else 0
+                        cand_len = len("".join(ch for ch in cand_txt if ch.isalnum()))
+                        if cand_txt != cur_v_plate and (
+                            cur_v_plate == "UNREAD"
+                            or (cand_len > cur_len and cand_score >= 0.85)
+                            or (cand_len >= cur_len and cand_q > cur_v_q and cand_score >= 0.88)
                         ):
-                            violators[tid]["license_number"] = cached_plate["text"]
-                            violators[tid]["license_score"] = round(float(cached_plate.get("text_score", 0.0)), 4)
+                            violators[tid]["license_number"] = cand_txt
+                            violators[tid]["license_score"] = round(cand_score, 4)
+                            violators[tid]["best_quality"] = cand_q
+                            _flush_violations_csv()
+                            updated_violations.append(dict(violators[tid]))
 
                     # Vẽ khung phương tiện & khung biển số bám sát chuyển động xe
                     is_violator = tid in violators
@@ -1139,13 +1342,13 @@ def stream_red_light_violation(
 
                     if is_violator:
                         box_color, txt_color = (0, 0, 255), (255, 255, 255)
-                        status_label = f"VIOLATION | {v_type.upper()}"
+                        status_label = f"VI PHAM | {v_type.upper()}"
                     elif is_exempt:
                         box_color, txt_color = (255, 220, 0), (0, 0, 0)
-                        status_label = "RIGHT TURN OK"
+                        status_label = "HOP LE"
                     elif is_pending:
                         box_color, txt_color = (0, 165, 255), (255, 255, 255)
-                        status_label = f"CHECKING | {v_type.upper()}"
+                        status_label = f"ĐANG KIEM TRA | {v_type.upper()}"
                     else:
                         box_color, txt_color = (0, 220, 0), (255, 255, 255)
                         status_label = v_type.upper()
@@ -1201,6 +1404,8 @@ def stream_red_light_violation(
                 "light": light_info,
                 "violations": violators,
                 "new_violations": new_violations,
+                "updated_violations": updated_violations,
+                "revoked_track_ids": revoked_track_ids,
                 "exempted_right_turn": exempted_right_turn,
                 "frame_idx": idx,
                 "fps": curr_fps,
@@ -1215,27 +1420,10 @@ def stream_red_light_violation(
             _commit_violation(p_tid, pending_violators.pop(p_tid))
         stream.release()
 
-        fieldnames = [
-            "violation_id",
-            "frame_nmr",
-            "time_sec",
-            "track_id",
-            "vehicle_type",
-            "light_state",
-            "license_number",
-            "license_score",
-            "vehicle_bbox",
-            "plate_bbox",
-            "snapshot_path",
-        ]
-        with open(violations_csv_path, "w", newline="", encoding="utf-8") as f:
-            writer_csv = csv.DictWriter(f, fieldnames=fieldnames)
-            writer_csv.writeheader()
-            for rec in violators.values():
-                writer_csv.writerow(rec)
+        _flush_violations_csv()
         print(
             f"[RED LIGHT] Saved {len(violators)} violation(s) to CSV: {violations_csv_path} "
-            f"(Exempted right-turn: {len(exempted_right_turn)})"
+            f"(Exempted allowed-zone: {len(exempted_right_turn)})"
         )
 
 

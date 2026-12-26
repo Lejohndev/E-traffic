@@ -15,9 +15,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Dict
 
-from fastapi import Depends, FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
@@ -29,7 +29,7 @@ if CORE_DIR not in sys.path:
 
 from backend.celery_worker import is_redis_available
 from backend.database import SessionLocal, get_db, init_db
-from backend.routers import cameras, emergency, overview, stream, traffic, violations
+from backend.routers import cameras, emergency, notifications, overview, stream, traffic, violations
 from backend.services.csv_sync import seed_default_data
 from backend.services.excel_export import export_database_to_excel_bytes
 from backend.services.stream_manager import stream_manager
@@ -53,10 +53,9 @@ async def lifespan(app: FastAPI):
         db.close()
 
     logger.info(
-        "e-Traffic AI Backend started | DB=%s | Redis=%s | Twilio=%s | Telegram=%s",
+        "e-Traffic AI Backend started | DB=%s | Redis=%s | Telegram=%s",
         settings.DATABASE_URL,
         "ONLINE" if is_redis_available() else "FALLBACK(BackgroundTasks)",
-        "LIVE" if settings.twilio_configured else "MOCK",
         "LIVE" if settings.telegram_configured else "MOCK",
     )
     yield
@@ -69,7 +68,7 @@ app = FastAPI(
     version=settings.APP_VERSION,
     description=(
         "Backend API cho hệ thống giám sát giao thông thông minh e-Traffic AI "
-        "(YOLOv11 + ByteTrack + PaddleOCR + RF-DETR Accident + Twilio 115 + Telegram CSGT)."
+        "(YOLO26 + ByteTrack + PaddleOCR + RF-DETR + Telegram Bot)."
     ),
     lifespan=lifespan,
 )
@@ -94,11 +93,12 @@ app.include_router(overview.router)
 app.include_router(traffic.router)
 app.include_router(violations.router)
 app.include_router(emergency.router)
+app.include_router(notifications.router)
 
 
 @app.get("/api/health", tags=["System"])
 def health_check() -> Dict[str, Any]:
-    """Kiểm tra trạng thái Server, Database, Redis/Celery và chế độ Twilio/Telegram."""
+    """Kiểm tra trạng thái Server, Database, Redis/Celery và chế độ Telegram."""
     return {
         "status": "online",
         "app": settings.APP_NAME,
@@ -106,7 +106,6 @@ def health_check() -> Dict[str, Any]:
         "stream_running": stream_manager.running,
         "stream_fps": round(stream_manager.fps, 1),
         "redis_celery": "connected" if is_redis_available() else "fallback_background_tasks",
-        "twilio_mode": "live" if settings.twilio_configured else "mock",
         "telegram_mode": "live" if settings.telegram_configured else "mock",
     }
 
@@ -165,6 +164,36 @@ async def websocket_telemetry(websocket: WebSocket):
         pass
     except Exception as exc:
         logger.debug("WebSocket telemetry closed: %s", exc)
+
+
+# Serve bản build Frontend (frontend/dist) khi chạy qua Electron hoặc chế độ Production
+FRONTEND_DIST_DIR = os.path.abspath(
+    os.environ.get("ETRAFFIC_FRONTEND_DIST", os.path.join(CORE_DIR, "frontend", "dist"))
+)
+FRONTEND_ASSETS_DIR = os.path.join(FRONTEND_DIST_DIR, "assets")
+if os.path.isdir(FRONTEND_ASSETS_DIR):
+    app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="frontend_assets")
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_frontend_spa(full_path: str):
+    """Phục vụ tệp tĩnh trong frontend/dist và fallback về index.html cho SPA React."""
+    if full_path.startswith(("api/", "static/", "ws/")) or full_path in ("api", "static", "ws"):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    index_file = os.path.join(FRONTEND_DIST_DIR, "index.html")
+    if not os.path.isfile(index_file):
+        raise HTTPException(
+            status_code=404,
+            detail="Frontend build (frontend/dist) chưa tồn tại. Hãy chạy `npm run build` trong thư mục frontend.",
+        )
+
+    if full_path:
+        candidate = os.path.abspath(os.path.join(FRONTEND_DIST_DIR, full_path))
+        if candidate.startswith(FRONTEND_DIST_DIR + os.sep) and os.path.isfile(candidate):
+            return FileResponse(candidate)
+
+    return FileResponse(index_file)
 
 
 if __name__ == "__main__":

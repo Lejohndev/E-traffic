@@ -72,11 +72,6 @@ def sync_violations_from_csv(db: Session, csv_path: Optional[str] = None) -> int
             if not vid and not tid:
                 continue
 
-            ext_key = f"csv_{vid}_{tid}_{fnmr}"
-            exists = db.query(Violation).filter(Violation.external_key == ext_key).first()
-            if exists:
-                continue
-
             scene_path = (row.get("snapshot_path") or "").strip()
             plate_path = _derive_plate_image_path(scene_path)
 
@@ -84,6 +79,22 @@ def sync_violations_from_csv(db: Session, csv_path: Optional[str] = None) -> int
                 score = float(row.get("license_score") or 0.0)
             except ValueError:
                 score = 0.0
+
+            ext_key = f"csv_{vid}_{tid}_{fnmr}"
+            exists = db.query(Violation).filter(Violation.external_key == ext_key).first()
+            if exists:
+                # Cập nhật lại biển số / độ tin cậy nếu chạy lại video với OCR mới chính xác hơn
+                changed = False
+                if plate and plate != exists.license_plate:
+                    exists.license_plate = plate
+                    changed = True
+                if round(score, 4) != exists.ocr_confidence:
+                    exists.ocr_confidence = round(score, 4)
+                    changed = True
+                if changed:
+                    exists.occurred_at = datetime.utcnow()
+                    inserted += 1
+                continue
 
             v = Violation(
                 external_key=ext_key,

@@ -1,4 +1,4 @@
-import { ArrowRight, Film } from "lucide-react";
+import { Activity, ArrowRight, BellRing, ScanLine, ShieldAlert } from "lucide-react";
 import type { TabMode } from "../api/client";
 
 interface HomePageProps {
@@ -9,14 +9,13 @@ interface HomePageProps {
 }
 
 const TECH_STACK = [
-  "YOLOv11",
+  "YOLO26",
   "ByteTrack",
   "PaddleOCR",
   "OpenCV",
-  "YT-DLP LIVE",
+  "URL/RTSP LIVE",
   "Celery",
-  "Twilio 115",
-  "Telegram CSGT",
+  "alert messenger",
 ];
 
 const QUICK_MODULES: Array<{
@@ -24,61 +23,53 @@ const QUICK_MODULES: Array<{
   tab: TabMode;
   title: string;
   desc: string;
-  accent: string;
+  icon: typeof BellRing;
 }> = [
-  { num: "01", tab: "overview", title: "Tổng quan Thông báo", desc: "Hội tụ Ùn tắc · Đèn đỏ · Tai nạn", accent: "#00E5FF" },
-  { num: "02", tab: "traffic_flow", title: "Phân tích lưu lượng xe", desc: "Đếm theo ID · Cửa sổ 1 phút", accent: "#E1FF25" },
-  { num: "03", tab: "violations", title: "Vi phạm & Biển số", desc: "Stop Line & PaddleOCR", accent: "#FF64DA" },
-  { num: "04", tab: "accident_sos", title: "Tai nạn & SOS 115", desc: "Quỹ đạo & Gọi tự động", accent: "#FF2E54" },
+  {
+    num: "01",
+    tab: "overview",
+    title: "Tổng quan Thông báo",
+    desc: "Hội tụ Ùn tắc · Đèn đỏ · Tai nạn",
+    icon: BellRing,
+  },
+  {
+    num: "02",
+    tab: "traffic_flow",
+    title: "Phân tích lưu lượng xe",
+    desc: "Đếm theo ID · Trọng số PCU",
+    icon: Activity,
+  },
+  {
+    num: "03",
+    tab: "violations",
+    title: "Vi phạm & Biển số",
+    desc: "Stop Line · PaddleOCR VN",
+    icon: ScanLine,
+  },
+  {
+    num: "04",
+    tab: "accident_sos",
+    title: "Phát hiện Tai nạn",
+    desc: "RF-DETR · Cảnh báo Telegram",
+    icon: ShieldAlert,
+  },
 ];
 
-export function HomePage({ wsOnline, fps, onEnterDashboard, onOpenSourceModal }: HomePageProps) {
+export function HomePage({ onEnterDashboard, onOpenSourceModal }: HomePageProps) {
   return (
     <div className="flex min-h-screen flex-col bg-[#050507] text-white">
-      {/* 1. Top Navigation Bar (Ultralytics Style) */}
-      <header className="flex h-16 items-center justify-between border-b border-white/10 bg-[#070A12] px-6 lg:px-10">
+      {/* 1. Top Navigation Bar */}
+      <header className="flex h-16 items-center justify-between border-b border-white/[0.08] bg-[#09090B] px-6 lg:px-10">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#042AFF]">
-            <svg width="18" height="18" viewBox="0 0 32 32" fill="none">
-              <path
-                d="M7 12V8.5C7 7.67 7.67 7 8.5 7H12M20 7H23.5C24.33 7 25 7.67 25 8.5V12M25 20V23.5C25 24.33 24.33 25 23.5 25H20M12 25H8.5C7.67 25 7 24.33 7 23.5V20"
-                stroke="#E1FF25"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-              />
-              <circle cx="16" cy="16" r="3.6" fill="#FFFFFF" />
-            </svg>
-          </div>
-          <span className="text-lg font-bold tracking-tight text-white">e-Traffic AI</span>
+          <img
+            src="/logo.png?v=2"
+            alt="e-Traffic AI Logo"
+            className="h-9 w-9 rounded-lg object-contain"
+          />
+          <span className="text-lg font-bold tracking-tight text-white">E-Traffic</span>
         </div>
 
-        <nav className="hidden items-center gap-7 text-[13px] font-medium text-[#D1D5DB] md:flex">
-          <button onClick={() => onEnterDashboard("overview")} className="hover:text-white">
-            Tổng quan
-          </button>
-          <button onClick={() => onEnterDashboard("traffic_flow")} className="hover:text-white">
-            Phân tích lưu lượng xe
-          </button>
-          <button onClick={() => onEnterDashboard("violations")} className="hover:text-white">
-            Vi phạm & LPR
-          </button>
-          <button onClick={() => onEnterDashboard("accident_sos")} className="hover:text-white">
-            Tai nạn & SOS
-          </button>
-          <button onClick={onOpenSourceModal} className="hover:text-white">
-            Video & YouTube
-          </button>
-        </nav>
-
         <div className="flex items-center gap-4">
-          <div className="hidden items-center gap-2 font-mono text-xs text-[#A1A1AA] sm:flex">
-            <span className={`h-2 w-2 rounded-full ${wsOnline ? "bg-[#10B981]" : "bg-[#F59E0B]"}`} />
-            <span>{wsOnline ? `Online · ${fps.toFixed(0)} FPS` : "Backend Offline"}</span>
-          </div>
-          <span className="hidden items-center gap-1.5 font-mono text-xs text-[#A1A1AA] lg:flex">
-            <Film className="h-3.5 w-3.5" />
-            Video · YT Live
-          </span>
           <button
             onClick={() => onEnterDashboard("overview")}
             className="flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-bold text-[#09090B] transition hover:bg-white/90"
@@ -89,43 +80,52 @@ export function HomePage({ wsOnline, fps, onEnterDashboard, onOpenSourceModal }:
         </div>
       </header>
 
-      {/* 2. Full-Bleed Ultralytics-Style Video Hero */}
+      {/* 2. Full-Bleed Video Hero */}
       <section className="relative flex min-h-[540px] flex-1 items-center justify-center overflow-hidden bg-[#050507] px-6 py-16">
-        {/* Background Looping Video */}
+        {/* Subtle SVG Sharpen Filter for crisp video edges on high-DPI displays */}
+        <svg className="pointer-events-none absolute h-0 w-0" aria-hidden="true">
+          <defs>
+            <filter id="homepage-video-sharpen">
+              <feConvolveMatrix
+                order="3"
+                preserveAlpha="true"
+                kernelMatrix="0 -0.15 0 -0.15 1.6 -0.15 0 -0.15 0"
+              />
+            </filter>
+          </defs>
+        </svg>
+
+        {/* Background Looping Video (crisp, no blur overlay) */}
         <video
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover [transform:translateZ(0)]"
+          style={{ filter: "url(#homepage-video-sharpen) contrast(1.04) saturate(1.04)" }}
           src="/homepage.mp4"
-          poster="/homepage-poster.jpg"
           autoPlay
           loop
           muted
           playsInline
           preload="auto"
         />
-        {/* Ultralytics-style dark radial + top/bottom vignette scrim for crisp readability */}
+        {/* Chỉ phủ tối rất nhẹ ở vùng trung tâm sau chữ để giữ video sắc nét tối đa */}
         <div
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              "radial-gradient(circle at 50% 48%, rgba(5,5,7,0.58) 0%, rgba(5,5,7,0.42) 55%, rgba(5,5,7,0.78) 100%)",
+              "radial-gradient(ellipse at center, rgba(5,5,7,0.38) 0%, rgba(5,5,7,0.08) 65%, rgba(5,5,7,0.0) 100%)",
           }}
         />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#050507] to-transparent" />
 
         {/* Centered Hero Content */}
         <div className="relative z-10 mx-auto flex max-w-3xl flex-col items-center text-center">
-          <span className="mb-4 rounded-md border border-white/20 bg-black/65 px-3 py-1 font-mono text-[11px] font-medium text-[#E2E8F0] backdrop-blur-sm">
-            e-Traffic AI · YOLOv11 Vision
-          </span>
-          <h1 className="text-4xl font-bold leading-[1.12] tracking-tight text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.75)] sm:text-5xl">
+          <h1 className="text-4xl font-bold leading-[1.12] tracking-tight text-white drop-shadow-[0_2px_16px_rgba(0,0,0,0.9)] sm:text-5xl">
             e-Traffic AI, giải pháp
             <br />
             giám sát giao thông thông minh
           </h1>
-          <p className="mt-4 max-w-2xl text-sm leading-relaxed text-[#F1F5F9] drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)] sm:text-[15px]">
-            Nền tảng thị giác máy tính thời gian thực tối ưu cho Video cục bộ &amp; YouTube Live —
-            theo dõi lưu lượng, cảnh báo mật độ xe cao, bắt lỗi vượt đèn đỏ bằng PaddleOCR và tự động điều
-            phối cấp cứu SOS 115.
+          <p className="mt-4 max-w-2xl text-sm leading-relaxed text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)] sm:text-[15px]">
+            Nền tảng thị giác máy tính thời gian thực tối ưu cho Video cục bộ &amp; URL/RTSP —
+            theo dõi lưu lượng, cảnh báo mật độ xe cao, bắt lỗi vượt đèn đỏ bằng PaddleOCR và phát hiện
+            tai nạn gửi cảnh báo Telegram tự động.
           </p>
 
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
@@ -140,7 +140,7 @@ export function HomePage({ wsOnline, fps, onEnterDashboard, onOpenSourceModal }:
               onClick={onOpenSourceModal}
               className="rounded-lg border border-white/25 bg-black/45 px-5 py-3 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-black/65"
             >
-              Chọn Video / YouTube Live
+              Chọn Video / URL/RTSP
             </button>
           </div>
         </div>
@@ -149,9 +149,7 @@ export function HomePage({ wsOnline, fps, onEnterDashboard, onOpenSourceModal }:
       {/* 3. Bottom Tech Stack & 4 Quick Launch Modules */}
       <footer className="border-t border-white/10 bg-[#050507] px-6 py-10">
         <div className="mx-auto flex max-w-6xl flex-col items-center gap-7">
-          <p className="text-center text-xs font-medium text-[#94A3B8]">
-            Vận hành bởi các công nghệ thị giác máy tính &amp; điều phối thời gian thực hàng đầu
-          </p>
+         
           <div className="flex flex-wrap items-center justify-center gap-x-10 gap-y-3">
             {TECH_STACK.map((t) => (
               <span key={t} className="font-mono text-base font-bold tracking-tight text-[#71717A]">
@@ -159,39 +157,49 @@ export function HomePage({ wsOnline, fps, onEnterDashboard, onOpenSourceModal }:
               </span>
             ))}
           </div>
-          <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {QUICK_MODULES.map((m) => (
-              <button
-                key={m.num}
-                onClick={() => onEnterDashboard(m.tab)}
-                className="flex items-center gap-3 rounded-xl border border-[#24242E] bg-[#111116] p-3.5 text-left transition hover:border-white/30 hover:bg-[#18181F]"
-              >
-                <span
-                  className="rounded-md px-2 py-1 font-mono text-xs font-bold"
-                  style={{ backgroundColor: `${m.accent}25`, color: m.accent }}
-                >
-                  {m.num}
-                </span>
-                <div>
-                  <div className="text-xs font-bold text-white">{m.title}</div>
-                  <div className="text-[11px] text-[#A1A1AA]">{m.desc}</div>
-                </div>
-              </button>
-            ))}
+          {/* Slide chạy vô hạn từ phải sang trái (tạm dừng khi rê chuột để bấm chọn dễ dàng) */}
+          <div className="relative w-full overflow-hidden py-2">
+            {/* Fade viền trái/phải */}
+            <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-16 bg-gradient-to-r from-[#050507] to-transparent" />
+            <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-16 bg-gradient-to-l from-[#050507] to-transparent" />
+
+            <div className="animate-marquee-rtl gap-4 pr-4">
+              {[...QUICK_MODULES, ...QUICK_MODULES].map((m, idx) => {
+                const Icon = m.icon;
+                return (
+                  <button
+                    key={`${m.num}-${idx}`}
+                    onClick={() => onEnterDashboard(m.tab)}
+                    className="group flex min-w-[300px] shrink-0 items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#121216] px-4 py-3.5 text-left transition duration-200 hover:border-white/20 hover:bg-[#18181E]"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.04] text-[#E4E4E7]">
+                        <Icon className="h-4.5 w-4.5 text-white" />
+                      </span>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[10px] font-semibold text-[#71717A]">
+                            {m.num}
+                          </span>
+                          <span className="text-[13px] font-semibold text-white">{m.title}</span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[#A1A1AA]">{m.desc}</div>
+                      </div>
+                    </div>
+
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.08] text-white transition group-hover:bg-white group-hover:text-[#09090B]">
+                      <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
+          <p className="text-center text-xs font-medium text-[#71717A]">
+            Vận hành bởi các công nghệ thị giác máy tính &amp; điều phối thời gian thực
+          </p>
         </div>
       </footer>
-
-      {/* Floating Ultralytics Neon Yellow Ask AI Pill */}
-      <button
-        onClick={() => onEnterDashboard("overview")}
-        className="fixed bottom-5 right-5 flex items-center gap-2 rounded-full bg-[#E1FF25] px-4 py-2.5 text-xs font-bold text-[#09090B] shadow-lg shadow-[#E1FF25]/30 transition hover:scale-105"
-      >
-        <span>Ask AI</span>
-        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#042AFF]">
-          <span className="h-1.5 w-1.5 rounded-full bg-white" />
-        </span>
-      </button>
     </div>
   );
 }

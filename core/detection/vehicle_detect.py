@@ -65,7 +65,9 @@ class VehicleDetector:
         print(f"[VehicleDetector] Khởi tạo mô hình từ: {self.model_path} trên thiết bị: {self.device}")
         self.model = YOLO(self.model_path)
         self.conf_threshold = conf_threshold
-        self.iou_threshold = iou_threshold
+        self.iou_threshold = max(float(iou_threshold), 0.60)
+        self.imgsz = 960
+        self.use_half = str(self.device).startswith("cuda")
         self.tracker_config = tracker_config or BYTETRACK_CONFIG
 
         # Thiết lập các vùng lưới đa giác (Multi-Zone ROI)
@@ -177,8 +179,11 @@ class VehicleDetector:
 
         results = self.model(
             frame,
+            imgsz=self.imgsz,
+            half=self.use_half,
             conf=target_conf,
             iou=self.iou_threshold,
+            max_det=300,
             classes=target_classes,
             device=self.device,
             verbose=False,
@@ -208,79 +213,75 @@ class VehicleDetector:
 
         return self.postprocess_two_wheelers(detections)
 
-    def postprocess_two_wheelers(self, objects: List[Dict[str, Any]], iou_thresh: float = 0.15) -> List[Dict[str, Any]]:
+    def postprocess_two_wheelers(self, objects: List[Dict[str, Any]], iou_thresh: float = 0.18) -> List[Dict[str, Any]]:
         """
-        Hợp nhất người lái xe máy (person / class 0) và xe máy (motorcycle / class 3)
-        khi có chồng lấn không gian thành 1 thực thể xe máy hoàn chỉnh.
-        Đồng thời chuẩn hóa mọi người lái trên làn đường ROI thành xe máy (motorcycle).
+        CHỈ hợp nhất cặp (person / class 0) + (motorcycle / class 3) chồng lấn thành 1 xe máy hoàn chỉnh.
+        TUYỆT ĐỐI KHÔNG gộp 2 xe máy (motorcycle + motorcycle) hoặc 2 người đi sát nhau khi đường đông!
         """
         if not objects:
             return objects
 
         others = []
-        two_wheelers = []
+        persons = []
+        motorcycles = []
 
         for obj in objects:
             cid = obj.get("class_id")
             cname = str(obj.get("class_name", "")).lower()
-            if cid in [0, 3] or cname in ["person", "motorcycle"]:
-                two_wheelers.append(obj)
+            if cid == 0 or cname == "person":
+                persons.append(obj)
+            elif cid == 3 or cname == "motorcycle":
+                motorcycles.append(obj)
             else:
                 if cid in VEHICLE_CLASSES:
                     obj["class_name"] = VEHICLE_CLASSES[cid]
                 others.append(obj)
 
-        if not two_wheelers:
+        if not persons and not motorcycles:
             return others
 
         merged = []
-        used_indices = set()
+        used_persons = set()
 
-        for i in range(len(two_wheelers)):
-            if i in used_indices:
-                continue
-            box_i = two_wheelers[i]["bbox"]
-            best_match = None
+        # Chỉ ghép mỗi chiếc xe máy với tối đa 1 người lái (person) chồng lấn tốt nhất lên nó
+        for moto in motorcycles:
+            box_m = moto["bbox"]
+            best_p_idx = None
             best_iou = 0.0
-
-            for j in range(i + 1, len(two_wheelers)):
-                if j in used_indices:
+            for p_idx, pers in enumerate(persons):
+                if p_idx in used_persons:
                     continue
-                box_j = two_wheelers[j]["bbox"]
-
-                ix1 = max(box_i[0], box_j[0])
-                iy1 = max(box_i[1], box_j[1])
-                ix2 = min(box_i[2], box_j[2])
-                iy2 = min(box_i[3], box_j[3])
+                box_p = pers["bbox"]
+                ix1 = max(box_m[0], box_p[0])
+                iy1 = max(box_m[1], box_p[1])
+                ix2 = min(box_m[2], box_p[2])
+                iy2 = min(box_m[3], box_p[3])
                 inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
-                ai = max(1.0, (box_i[2] - box_i[0]) * (box_i[3] - box_i[1]))
-                aj = max(1.0, (box_j[2] - box_j[0]) * (box_j[3] - box_j[1]))
-                union = ai + aj - inter
-                iou = inter / max(1e-6, union)
-
+                if inter <= 0.0:
+                    continue
+                am = max(1.0, (box_m[2] - box_m[0]) * (box_m[3] - box_m[1]))
+                ap = max(1.0, (box_p[2] - box_p[0]) * (box_p[3] - box_p[1]))
+                iou = inter / max(1e-6, am + ap - inter)
                 if iou > iou_thresh and iou > best_iou:
                     best_iou = iou
-                    best_match = j
+                    best_p_idx = p_idx
 
-            if best_match is not None:
-                used_indices.add(i)
-                used_indices.add(best_match)
-                box_j = two_wheelers[best_match]["bbox"]
-
+            if best_p_idx is not None:
+                used_persons.add(best_p_idx)
+                pers = persons[best_p_idx]
+                box_p = pers["bbox"]
                 fused_bbox = [
-                    round(min(box_i[0], box_j[0]), 2),
-                    round(min(box_i[1], box_j[1]), 2),
-                    round(max(box_i[2], box_j[2]), 2),
-                    round(max(box_i[3], box_j[3]), 2),
+                    round(min(box_m[0], box_p[0]), 2),
+                    round(min(box_m[1], box_p[1]), 2),
+                    round(max(box_m[2], box_p[2]), 2),
+                    round(max(box_m[3], box_p[3]), 2),
                 ]
                 cx = round((fused_bbox[0] + fused_bbox[2]) / 2.0, 2)
                 cy = round((fused_bbox[1] + fused_bbox[3]) / 2.0, 2)
-                conf = max(two_wheelers[i]["confidence"], two_wheelers[best_match]["confidence"])
-
-                tid_i = two_wheelers[i].get("track_id", -1)
-                tid_j = two_wheelers[best_match].get("track_id", -1)
-                tid = tid_i if tid_i >= 0 else tid_j
-
+                conf = max(moto["confidence"], pers["confidence"])
+                tid = moto.get("track_id", -1)
+                if tid < 0:
+                    tid = pers.get("track_id", -1)
                 merged.append({
                     "track_id": tid,
                     "bbox": fused_bbox,
@@ -290,8 +291,15 @@ class VehicleDetector:
                     "centroid": (cx, cy),
                 })
             else:
-                used_indices.add(i)
-                obj = two_wheelers[i].copy()
+                obj = moto.copy()
+                obj["class_id"] = 3
+                obj["class_name"] = "motorcycle"
+                merged.append(obj)
+
+        # Người đi xe máy bị che khuất phần xe dưới (chỉ thấy person trong làn đường ROI) -> vẫn giữ làm xe máy
+        for p_idx, pers in enumerate(persons):
+            if p_idx not in used_persons:
+                obj = pers.copy()
                 obj["class_id"] = 3
                 obj["class_name"] = "motorcycle"
                 merged.append(obj)
@@ -312,10 +320,13 @@ class VehicleDetector:
 
         results = self.model.track(
             frame,
+            imgsz=self.imgsz,
+            half=self.use_half,
             persist=persist,
             tracker=cfg,
             conf=target_conf,
             iou=self.iou_threshold,
+            max_det=300,
             classes=target_classes,
             device=self.device,
             verbose=False,

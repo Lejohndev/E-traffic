@@ -25,6 +25,7 @@ export interface LocalVideoItem {
   size_mb: number;
   roi_id?: string;
   has_saved_roi?: boolean;
+  location_name?: string;
 }
 
 export interface OverlaySettings {
@@ -146,7 +147,31 @@ export interface DispatchLogItem {
   status: string;
   mode: string;
   external_ref?: string | null;
+  snapshot_url?: string | null;
+  location_name?: string | null;
   created_at: string;
+}
+
+export type TelegramCategory = "congestion" | "violations" | "accidents";
+
+export interface TelegramChannelConfig {
+  category: TelegramCategory;
+  label: string;
+  configured: boolean;
+  using_legacy_fallback?: boolean;
+  mode: "live" | "mock";
+  has_bot_token: boolean;
+  bot_token_masked: string;
+  chat_id: string;
+  enabled: boolean;
+}
+
+export interface TelegramConfig {
+  configured: boolean;
+  configured_count: number;
+  total_channels: number;
+  mode: "live" | "mock";
+  channels: Record<TelegramCategory, TelegramChannelConfig>;
 }
 
 export interface ZoneDensityItem {
@@ -168,6 +193,7 @@ export interface TelemetrySnapshot {
   telemetry: {
     mode: TabMode;
     camera_code: string;
+    location_name?: string;
     source_kind: "video" | "youtube" | "live";
     running: boolean;
     paused: boolean;
@@ -228,14 +254,18 @@ export const api = {
   // Cameras & Video / YouTube Live inputs
   getCameras: () => request<CameraItem[]>("/api/cameras"),
   getLocalVideos: () => request<LocalVideoItem[]>("/api/cameras/local-videos"),
-  uploadVideo: (file: File) => {
+  uploadVideo: (file: File, locationName?: string) => {
     const fd = new FormData();
     fd.append("file", file);
+    if (locationName && locationName.trim()) {
+      fd.append("location_name", locationName.trim());
+    }
     return request<{
       ok: boolean;
       camera_code: string;
       filename: string;
       saved_path: string;
+      location_name?: string;
       roi_id: string;
       has_saved_roi: boolean;
       zones_count: number;
@@ -245,6 +275,7 @@ export const api = {
   addYouTubeSource: (payload: {
     url: string;
     name?: string;
+    location_name?: string;
     max_height?: number;
     auto_start?: boolean;
     mode?: TabMode;
@@ -306,6 +337,7 @@ export const api = {
   startStream: (payload: {
     source?: string;
     camera_code?: string;
+    location_name?: string;
     mode: TabMode;
     loop_video?: boolean;
     skip_frames?: number;
@@ -335,7 +367,7 @@ export const api = {
     medium_threshold: number,
     heavy_threshold: number,
     window_seconds = 60,
-    confirm_hold_seconds = 0.5,
+    confirm_hold_seconds = 1.0,
     pcu_weights?: PCUWeights
   ) =>
     request<{
@@ -396,15 +428,41 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  call115Now: (id: number) =>
-    request<{ ok: boolean; incident_id: number; status: string; message: string }>(
-      `/api/emergency/${id}/call-115`,
-      { method: "POST" }
-    ),
   cancelSOS: (id: number) =>
     request<{ ok: boolean; incident_id: number; status: string; message: string }>(
       `/api/emergency/${id}/cancel`,
       { method: "POST" }
     ),
   getDispatchLogs: (limit = 25) => request<DispatchLogItem[]>(`/api/emergency/logs?limit=${limit}`),
+
+  // Telegram Notifications (3 Bot riêng biệt cho 3 loại cảnh báo)
+  getTelegramConfig: () => request<TelegramConfig>("/api/notifications/telegram/config"),
+  saveTelegramConfig: (payload: {
+    category: TelegramCategory;
+    bot_token?: string;
+    chat_id?: string;
+    enabled?: boolean;
+  }) =>
+    request<TelegramConfig>("/api/notifications/telegram/config", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  detectTelegramChatId: (category: TelegramCategory, bot_token?: string) =>
+    request<{
+      ok: boolean;
+      latest_chat_id?: string;
+      chats?: Array<{ chat_id: string; type: string; label: string; username: string }>;
+      error?: string;
+    }>("/api/notifications/telegram/detect-chat-id", {
+      method: "POST",
+      body: JSON.stringify({ category, bot_token: bot_token || null }),
+    }),
+  testTelegramAlert: (category: TelegramCategory, message?: string) =>
+    request<{ ok: boolean; mode: string; status: string; external_ref?: string | null; message: string }>(
+      "/api/notifications/telegram/test",
+      {
+        method: "POST",
+        body: JSON.stringify({ category, message: message || null }),
+      }
+    ),
 };

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Moon, Send, Sun } from "lucide-react";
 import {
   api,
   type CameraItem,
@@ -10,6 +11,7 @@ import {
 import { DrawRoiModal } from "./components/DrawRoiModal";
 import { Sidebar } from "./components/Sidebar";
 import { SourceModal } from "./components/SourceModal";
+import { TelegramModal } from "./components/TelegramModal";
 import { useTelemetry } from "./hooks/useTelemetry";
 import { AccidentSOSPage } from "./pages/AccidentSOSPage";
 import { HomePage } from "./pages/HomePage";
@@ -20,7 +22,7 @@ import { ViolationsPage } from "./pages/ViolationsPage";
 const PAGE_TITLES: Record<TabMode, { title: string; subtitle: string; badge: string }> = {
   overview: {
     title: "Trung tâm Kiểm soát Thông báo",
-    subtitle: "Hội tụ thời gian thực 3 luồng cảnh báo: Mật độ & Ùn tắc · Vượt đèn đỏ & Biển số · Tai nạn & SOS 115",
+    subtitle: "Hội tụ thời gian thực 3 luồng cảnh báo: Mật độ & Ùn tắc · Vượt đèn đỏ & Biển số · Phát hiện Tai nạn",
     badge: "ALERT HUB · LIVE",
   },
   traffic_flow: {
@@ -34,9 +36,9 @@ const PAGE_TITLES: Record<TabMode, { title: string; subtitle: string; badge: str
     badge: "PADDLEOCR · LPR",
   },
   accident_sos: {
-    title: "Phát hiện Tai nạn & Điều phối Khẩn cấp (SOS)",
-    subtitle: "Phân tích quỹ đạo & vận tốc tức thời — Tự động cảnh báo CSGT & gọi cấp cứu 115",
-    badge: "SOS MONITOR",
+    title: "Phát hiện Tai nạn & Cảnh báo Khẩn cấp",
+    subtitle: "Phân tích quỹ đạo & vận tốc tức thời — Tự động ghi nhận hiện trường & gửi cảnh báo Telegram",
+    badge: "ACCIDENT MONITOR",
   },
 };
 
@@ -48,6 +50,7 @@ export default function App() {
   const [cameras, setCameras] = useState<CameraItem[]>([]);
   const [selectedSource, setSelectedSource] = useState<string>("");
   const [selectedCameraCode, setSelectedCameraCode] = useState<string>("cam_nga_tu_a");
+  const [selectedLocation, setSelectedLocation] = useState<string>("");
   const [overlays, setOverlays] = useState<OverlaySettings>({
     show_bbox: true,
     show_track_id: true,
@@ -55,8 +58,29 @@ export default function App() {
   });
   const [sourceModalOpen, setSourceModalOpen] = useState(false);
   const [drawRoiOpen, setDrawRoiOpen] = useState(false);
+  const [telegramModalOpen, setTelegramModalOpen] = useState(false);
+  const [telegramLive, setTelegramLive] = useState(false);
   const [activeSosCount, setActiveSosCount] = useState(0);
   const [clock, setClock] = useState(() => new Date());
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    try {
+      return window.localStorage.getItem("etraffic_dashboard_theme") === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === "dark" ? "light" : "dark";
+      try {
+        window.localStorage.setItem("etraffic_dashboard_theme", next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const loadSources = useCallback(async () => {
     try {
@@ -80,11 +104,23 @@ export default function App() {
 
   useEffect(() => {
     loadSources();
+    api
+      .getTelegramConfig()
+      .then((c) => setTelegramLive(c.configured))
+      .catch(() => {});
     const t = window.setInterval(() => setClock(new Date()), 1000);
     return () => window.clearInterval(t);
   }, [loadSources]);
 
   const activeTab: TabMode = view === "home" ? "overview" : view;
+
+  // Tự động xác định địa chỉ tương ứng với video/camera đang chọn
+  const currentLocation =
+    selectedLocation ||
+    localVideos.find((v) => v.path === selectedSource)?.location_name ||
+    cameras.find((c) => c.source === selectedSource || c.code === selectedCameraCode)?.location_name ||
+    snapshot.telemetry.location_name ||
+    "Chưa cập nhật địa chỉ";
 
   const handleSelectView = useCallback(
     async (next: PageView) => {
@@ -102,13 +138,19 @@ export default function App() {
     [view]
   );
 
-  const handleStartStream = async (overrideMode?: TabMode, overrideSource?: string) => {
+  const handleStartStream = async (
+    overrideMode?: TabMode,
+    overrideSource?: string,
+    overrideLocation?: string
+  ) => {
     const targetMode = overrideMode || activeTab;
     const targetSource = overrideSource || selectedSource;
+    const targetLocation = overrideLocation || currentLocation;
     try {
       await api.startStream({
         source: targetSource || undefined,
         camera_code: selectedCameraCode,
+        location_name: targetLocation || undefined,
         mode: targetMode,
         loop_video: true,
         youtube_max_height: 720,
@@ -141,16 +183,17 @@ export default function App() {
           open={sourceModalOpen}
           onClose={() => setSourceModalOpen(false)}
           activeMode="overview"
-          onSourceAdded={(src, code, kind, nextAction) => {
+          onSourceAdded={(src, code, kind, nextAction, loc) => {
             setSelectedSource(src);
             setSelectedCameraCode(code);
+            setSelectedLocation(loc || "");
             setSourceTab(kind);
             loadSources();
             setView("overview");
             if (nextAction === "draw_roi") {
               setDrawRoiOpen(true);
             } else if (kind === "video") {
-              handleStartStream("overview", src);
+              handleStartStream("overview", src, loc);
             }
           }}
         />
@@ -161,7 +204,10 @@ export default function App() {
   const meta = PAGE_TITLES[activeTab];
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#050507] text-white">
+    <div
+      data-theme={theme}
+      className="dashboard-root flex h-screen w-screen overflow-hidden bg-[#09090B] text-[#FAFAFA] transition-colors duration-200"
+    >
       <Sidebar
         activeTab={activeTab}
         onSelectTab={(next) => handleSelectView(next)}
@@ -173,11 +219,18 @@ export default function App() {
         onSelectSource={(src, code) => {
           setSelectedSource(src);
           if (code) setSelectedCameraCode(code);
+          const loc =
+            localVideos.find((v) => v.path === src)?.location_name ||
+            cameras.find((c) => c.source === src || c.code === code)?.location_name ||
+            "";
+          setSelectedLocation(loc);
         }}
         localVideos={localVideos}
         cameras={cameras}
         onOpenSourceModal={() => setSourceModalOpen(true)}
         onOpenDrawRoi={() => setDrawRoiOpen(true)}
+        onOpenTelegram={() => setTelegramModalOpen(true)}
+        telegramLive={telegramLive}
         overlays={overlays}
         onToggleOverlay={handleToggleOverlay}
         activeSosCount={activeSosCount}
@@ -191,11 +244,43 @@ export default function App() {
             <p className="text-xs text-[#A1A1AA]">{meta.subtitle}</p>
           </div>
           <div className="flex items-center gap-2.5">
-            <div className="rounded-lg border border-[#24242E] bg-[#111116] px-3 py-1.5 font-mono text-[11px] text-[#A1A1AA]">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#18181E] px-3 py-1.5 text-[11px] font-semibold text-[#F4F4F5] transition hover:border-white/25 hover:bg-[#22222A]"
+              title={theme === "dark" ? "Chuyển sang giao diện Sáng" : "Chuyển sang giao diện Tối"}
+            >
+              {theme === "dark" ? (
+                <>
+                  <Sun className="h-3.5 w-3.5 text-amber-400" />
+                  <span>Sáng</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="h-3.5 w-3.5 text-[#A1A1AA]" />
+                  <span>Tối</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTelegramModalOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#18181E] px-3 py-1.5 text-[11px] font-semibold text-[#F4F4F5] transition hover:border-white/25 hover:bg-[#22222A]"
+              title="Thiết lập tài khoản Telegram nhận cảnh báo tự động"
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  telegramLive ? "bg-emerald-400" : "bg-amber-400"
+                }`}
+              />
+              <Send className="h-3 w-3 text-[#A1A1AA]" />
+              <span>{telegramLive ? "alert messenger" : "Cấu hình Telegram"}</span>
+            </button>
+            <div className="rounded-lg border border-white/[0.08] bg-[#121216] px-3 py-1.5 font-mono text-[11px] text-[#A1A1AA]">
               {clock.toLocaleTimeString("vi-VN", { hour12: false })} ·{" "}
               {clock.toLocaleDateString("vi-VN")}
             </div>
-            <div className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 font-mono text-[11px] font-bold text-white">
+            <div className="rounded-lg border border-white/[0.12] bg-white/[0.06] px-3 py-1.5 font-mono text-[11px] font-semibold text-white">
               {meta.badge}
             </div>
           </div>
@@ -232,6 +317,7 @@ export default function App() {
           {activeTab === "accident_sos" && (
             <AccidentSOSPage
               snapshot={snapshot}
+              currentLocation={currentLocation}
               onStart={() => handleStartStream("accident_sos")}
               onPause={() => api.pauseStream()}
               onResume={() => api.resumeStream()}
@@ -247,15 +333,16 @@ export default function App() {
         open={sourceModalOpen}
         onClose={() => setSourceModalOpen(false)}
         activeMode={activeTab}
-        onSourceAdded={(src, code, kind, nextAction) => {
+        onSourceAdded={(src, code, kind, nextAction, loc) => {
           setSelectedSource(src);
           setSelectedCameraCode(code);
+          setSelectedLocation(loc || "");
           setSourceTab(kind);
           loadSources();
           if (nextAction === "draw_roi") {
             setDrawRoiOpen(true);
           } else if (kind === "video") {
-            handleStartStream(activeTab, src);
+            handleStartStream(activeTab, src, loc);
           }
         }}
       />
@@ -270,6 +357,12 @@ export default function App() {
             handleStartStream(activeTab);
           }
         }}
+      />
+
+      <TelegramModal
+        open={telegramModalOpen}
+        onClose={() => setTelegramModalOpen(false)}
+        onStatusChange={(live) => setTelegramLive(live)}
       />
     </div>
   );

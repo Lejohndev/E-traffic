@@ -4,9 +4,10 @@ import {
   Film,
   Layers,
   LayoutGrid,
+  Radio,
   ScanLine,
+  Send,
   Upload,
-  Youtube,
 } from "lucide-react";
 import type {
   CameraItem,
@@ -29,6 +30,8 @@ interface SidebarProps {
   cameras: CameraItem[];
   onOpenSourceModal: () => void;
   onOpenDrawRoi: () => void;
+  onOpenTelegram: () => void;
+  telegramLive: boolean;
   overlays: OverlaySettings;
   onToggleOverlay: (key: keyof OverlaySettings) => void;
   activeSosCount: number;
@@ -59,6 +62,8 @@ export function Sidebar({
   cameras,
   onOpenSourceModal,
   onOpenDrawRoi,
+  onOpenTelegram,
+  telegramLive,
   overlays,
   onToggleOverlay,
   activeSosCount,
@@ -66,7 +71,7 @@ export function Sidebar({
   const youtubeCams = cameras.filter((c) => c.source_type === "youtube");
 
   return (
-    <aside className="flex h-screen w-[248px] shrink-0 flex-col border-r border-[#24242E] bg-[#0A0A0E] px-4 py-5 select-none">
+    <aside className="flex h-screen w-[248px] shrink-0 flex-col border-r border-white/[0.08] bg-[#0D0D10] px-4 py-5 select-none">
       {/* 1. Brand Header */}
       <div className="space-y-3">
         <button
@@ -74,43 +79,24 @@ export function Sidebar({
           className="flex w-full items-center gap-2.5 text-left transition hover:opacity-90"
           title="Quay về Trang chủ"
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#042AFF]">
-            <svg width="20" height="20" viewBox="0 0 32 32" fill="none">
-              <path
-                d="M7 12V8.5C7 7.67 7.67 7 8.5 7H12M20 7H23.5C24.33 7 25 7.67 25 8.5V12M25 20V23.5C25 24.33 24.33 25 23.5 25H20M12 25H8.5C7.67 25 7 24.33 7 23.5V20"
-                stroke="#E1FF25"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-              />
-              <circle cx="16" cy="16" r="3.6" fill="#FFFFFF" />
-            </svg>
-          </div>
+          <img
+            src="/logo.png?v=2"
+            alt="e-Traffic AI Logo"
+            className="brand-logo-mark h-10 w-10 shrink-0 rounded-lg object-contain"
+          />
           <div>
-            <div className="text-[17px] font-bold leading-tight text-white">e-Traffic AI</div>
+            <div className="text-[17px] font-bold leading-tight text-white">E-Traffic</div>
             <div className="font-mono text-[9px] font-semibold tracking-wider text-[#A1A1AA]">
               ULTRALYTICS VISION
             </div>
           </div>
         </button>
 
-        {/* Online - 30 FPS pill */}
-        <div
-          className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-semibold ${
-            wsOnline
-              ? "border-[#10B981]/40 bg-[#10B981]/12 text-[#34D399]"
-              : "border-[#F59E0B]/40 bg-[#F59E0B]/12 text-[#FBBF24]"
-          }`}
-        >
-          <span
-            className={`h-2 w-2 rounded-full ${
-              wsOnline ? "animate-pulse bg-[#10B981]" : "bg-[#F59E0B]"
-            }`}
-          />
-          <span>{wsOnline ? `Online · ${fps.toFixed(0)} FPS` : "Connecting Backend..."}</span>
-        </div>
+        {/* Online - FPS status pill */}
+       
       </div>
 
-      {/* 2. Input Selector (Tối ưu cho Video cục bộ & YouTube Live) */}
+      {/* 2. Input Selector (Tối ưu cho Video cục bộ & URL live) */}
       <div className="mt-5 space-y-2">
         <div className="font-mono text-[10px] font-bold tracking-wider text-[#71717A]">
           NGUỒN ĐẦU VÀO
@@ -152,7 +138,7 @@ export function Sidebar({
             ) : (
               <>
                 {youtubeCams.length === 0 ? (
-                  <option value="">Chưa có link YouTube Live</option>
+                  <option value="">Chưa có link URL/RTSP</option>
                 ) : (
                   youtubeCams.map((c) => (
                     <option key={c.code} value={c.source}>
@@ -168,7 +154,7 @@ export function Sidebar({
           </span>
         </div>
 
-        {/* 2 Quick Mode Pills: Video cục bộ | YouTube Live */}
+        {/* 2 Quick Mode Pills: Video cục bộ | URL live */}
         <div className="grid grid-cols-2 gap-1.5">
           <button
             onClick={() => onChangeSourceTab("video")}
@@ -189,28 +175,30 @@ export function Sidebar({
                 : "border border-white/15 bg-white/5 text-[#A1A1AA] hover:text-white"
             }`}
           >
-            <Youtube className="h-3 w-3" />
-            YouTube Live
+            <Radio className="h-3 w-3" />
+            URL/RTSP
           </button>
         </div>
 
-        {/* Secondary Glass Button: Upload Video / Paste YT */}
+        {/* Secondary Neutral Button: Upload Video / URL/RTSP */}
         <button
           onClick={onOpenSourceModal}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-white/10 py-2 text-[11px] font-semibold text-white transition hover:bg-white/15"
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#18181E] py-2 text-[11px] font-semibold text-[#F4F4F5] transition hover:border-white/25 hover:bg-[#22222A]"
         >
-          <Upload className="h-3.5 w-3.5 text-[#E1FF25]" />
-          Tải Video / Dán link YT
+          <Upload className="h-3.5 w-3.5 text-[#D4D4D8]" />
+          Tải Video / URL/RTSP
         </button>
 
         {/* Draw ROI / Stop Line Button */}
         <button
           onClick={onOpenDrawRoi}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#E1FF25]/40 bg-[#E1FF25]/10 py-2 text-[11px] font-bold text-[#E1FF25] transition hover:bg-[#E1FF25]/20"
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.10] bg-white/[0.04] py-2 text-[11px] font-semibold text-[#E4E4E7] transition hover:border-white/25 hover:bg-white/[0.08]"
         >
-          <Layers className="h-3.5 w-3.5" />
+          <Layers className="h-3.5 w-3.5 text-[#A1A1AA]" />
           Vẽ vùng ROI / Vạch dừng
         </button>
+
+       
       </div>
 
       {/* 3. Navigation Tabs (4 Phân hệ) */}
@@ -235,19 +223,19 @@ export function Sidebar({
                 <Icon
                   className={`h-4 w-4 ${
                     isActive
-                      ? "text-[#E1FF25]"
+                      ? "text-white"
                       : item.key === "accident_sos"
-                        ? "text-[#FF2E54]"
-                        : "text-[#A1A1AA]"
+                        ? "text-white/80"
+                        : "text-[#71717A]"
                   }`}
                 />
                 <div>
-                  <div className="text-xs font-bold leading-tight">{item.label}</div>
+                  <div className="text-xs font-semibold leading-tight">{item.label}</div>
                   <div className="font-mono text-[9px] text-[#71717A]">{item.sub}</div>
                 </div>
               </div>
               {item.key === "accident_sos" && activeSosCount > 0 && (
-                <span className="rounded-full bg-[#FF2E54] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                <span className="rounded-full bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
                   {activeSosCount}
                 </span>
               )}
@@ -257,8 +245,8 @@ export function Sidebar({
       </nav>
 
       {/* 4. Overlay Toggles */}
-      <div className="mt-4 rounded-xl border border-[#24242E] bg-[#111116] p-3">
-        <div className="mb-2.5 font-mono text-[10px] font-bold tracking-wider text-[#71717A]">
+      <div className="mt-4 rounded-xl border border-white/[0.08] bg-[#121216] p-3">
+        <div className="mb-2.5 font-mono text-[10px] font-semibold tracking-wider text-[#71717A]">
           LỚP HIỂN THỊ (OVERLAY)
         </div>
         <div className="space-y-2.5">
@@ -279,7 +267,7 @@ export function Sidebar({
                 <span className="text-[11px] font-medium text-[#D4D4D8]">{label}</span>
                 <span
                   className={`relative inline-flex h-[18px] w-8 items-center rounded-full transition ${
-                    on ? "bg-[#E1FF25]" : "bg-[#24242E]"
+                    on ? "bg-[#F4F4F5]" : "bg-[#27272A]"
                   }`}
                 >
                   <span

@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import cv2
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
@@ -54,11 +54,12 @@ def create_camera(payload: CameraCreate, db: Session = Depends(get_db)):
 @router.post("/upload-video")
 async def upload_test_video(
     file: UploadFile = File(...),
+    location_name: str = Form(""),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """
-    Upload video kiểm thử (.mp4/.avi/.mov/.mkv) giữ nguyên tên file gốc để khớp chính xác
-    Video ROI ID (`basename|file_size`) trong `data/draw_roi_id/` và tự động nhận lại ROI đã vẽ trước đó.
+    Upload video kiểm thử (.mp4/.avi/.mov/.mkv) kèm địa chỉ camera (`location_name`)
+    để mọi cảnh báo tai nạn / SOS / vi phạm tự động gắn đúng địa chỉ đã thiết lập.
     """
     from core.event_handlers.license_plate_detector.red_light_violation import load_red_light_config
     from utils.roi_selector import has_saved_roi_for_video, load_roi_from_file
@@ -71,6 +72,7 @@ async def upload_test_video(
     # Giữ nguyên tên file gốc (chỉ loại bỏ ký tự đường dẫn nguy hiểm) để `get_video_roi_id` khớp 100%
     safe_name = orig_name.replace("/", "_").replace("\\", "_")
     dest_path = os.path.abspath(os.path.join(settings.UPLOAD_DIR, safe_name))
+    clean_location = location_name.strip()
 
     with open(dest_path, "wb") as out:
         shutil.copyfileobj(file.file, out)
@@ -86,10 +88,14 @@ async def upload_test_video(
     red_cfg = load_red_light_config(dest_path)
     has_red_light = bool(red_cfg and red_cfg.get("stop_line"))
 
-    # Tái sử dụng bản ghi Camera nếu video cùng tên đã có trong SQLite (tránh trùng lặp)
+    # Tái sử dụng bản ghi Camera nếu video cùng tên đã có trong SQLite và cập nhật địa chỉ mới nhất
     existing_cam = db.query(Camera).filter(Camera.source == dest_path).first()
     if existing_cam:
         cam = existing_cam
+        if clean_location:
+            cam.location_name = clean_location
+            db.commit()
+            db.refresh(cam)
     else:
         cam_code = f"vid_{roi_id}"
         if db.query(Camera).filter(Camera.code == cam_code).first():
@@ -99,7 +105,7 @@ async def upload_test_video(
             name=f"Video · {safe_name}",
             source=dest_path,
             source_type="video",
-            location_name="Video kiểm thử tải lên",
+            location_name=clean_location or f"Khu vực giám sát ({safe_name})",
             is_active=True,
         )
         db.add(cam)
@@ -111,6 +117,7 @@ async def upload_test_video(
         "camera_code": cam.code,
         "filename": safe_name,
         "saved_path": dest_path,
+        "location_name": cam.location_name,
         "roi_id": roi_id,
         "has_saved_roi": has_roi,
         "zones_count": zones_count,
@@ -119,12 +126,18 @@ async def upload_test_video(
 
 
 @router.get("/local-videos", response_model=List[LocalVideoItem])
-def scan_local_videos() -> List[LocalVideoItem]:
+def scan_local_videos(db: Session = Depends(get_db)) -> List[LocalVideoItem]:
     """
     Tự động quét danh sách Video cục bộ (.mp4/.avi/.mov/.mkv) trong thư mục
-    `Core/data/raw_videos/` và `Video mẫu/`, kèm trạng thái đã có ROI lưu sẵn hay chưa.
+    `Core/data/raw_videos/` và `Video mẫu/`, kèm trạng thái ROI và địa chỉ đã lưu.
     """
     from utils.roi_selector import has_saved_roi_for_video
+
+    cam_locations = {
+        os.path.abspath(c.source).lower(): c.location_name
+        for c in db.query(Camera).all()
+        if c.source and c.location_name
+    }
 
     exts = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
     search_roots = [
@@ -155,6 +168,7 @@ def scan_local_videos() -> List[LocalVideoItem]:
                         size_mb=size_mb,
                         roi_id=roi_id,
                         has_saved_roi=has_roi,
+                        location_name=cam_locations.get(full_path.lower(), ""),
                     )
                 )
     return found
@@ -166,14 +180,14 @@ def add_youtube_live_source(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """
-    Thêm & kiểm tra nguồn YouTube / YouTube Live (sử dụng yt-dlp giới hạn mặc định 720p).
+    Thêm & kiểm tra nguồn YouTube / URL (sử dụng yt-dlp giới hạn mặc định 720p).
     Tùy chọn tự động khởi động stream AI ngay nếu `auto_start=True`.
     """
     url = payload.url.strip()
     if not is_youtube_url(url):
         raise HTTPException(
             status_code=400,
-            detail="Đường dẫn không phải link YouTube / YouTube Live hợp lệ (youtube.com hoặc youtu.be).",
+            detail="Đường dẫn không phải link YouTube / URL hợp lệ (youtube.com hoặc youtu.be).",
         )
 
     is_live = False
@@ -239,10 +253,10 @@ def set_overlays(payload: OverlaySettings):
 
 @router.get("/preview-frame")
 def get_preview_frame(
-    source: str = Query(..., description="Đường dẫn video cục bộ hoặc link YouTube Live"),
+    source: str = Query(..., description="Đường dẫn video cục bộ hoặc link URL"),
 ) -> Dict[str, Any]:
     """
-    Trích xuất 1 khung hình đầu tiên từ Video cục bộ hoặc YouTube Live dưới dạng Base64 JPEG
+    Trích xuất 1 khung hình đầu tiên từ Video cục bộ hoặc URL dưới dạng Base64 JPEG
     kèm kích thước gốc (width, height) để vẽ Polygon ROI / Stop Line chính xác trên trình duyệt.
     """
     runtime_src = source.strip()

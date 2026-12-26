@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Download, RefreshCw, Search, X } from "lucide-react";
+import { Check, Download, Eye, RefreshCw, Search, X } from "lucide-react";
 import { api, type TelemetrySnapshot, type ViolationItem } from "../api/client";
+import { ImagePreviewModal } from "../components/ImagePreviewModal";
 import { VideoFeed } from "../components/VideoFeed";
 
 interface ViolationsPageProps {
@@ -22,6 +23,7 @@ export function ViolationsPage({
 }: ViolationsPageProps) {
   const [items, setItems] = useState<ViolationItem[]>([]);
   const [selected, setSelected] = useState<ViolationItem | null>(null);
+  const [previewItem, setPreviewItem] = useState<ViolationItem | null>(null);
   const [searchPlate, setSearchPlate] = useState("");
   const [dateFilter, setDateFilter] = useState("");
   const [syncing, setSyncing] = useState(false);
@@ -72,9 +74,9 @@ export function ViolationsPage({
         <VideoFeed
           title="Giám sát Vạch dừng Đèn đỏ (Stop Line) & PaddleOCR"
           expectedMode="violations"
-          actionLabel="Chạy Bắt Đèn Đỏ + OCR"
+          actionLabel="Chạy quy trình"
           badge="STOP LINE ARMED"
-          badgeColor="border-[#FF2E54]/60 bg-[#FF2E54]/20 text-[#FF8DA1]"
+          badgeColor="border-red-500/35 bg-red-500/10 text-red-300"
           telemetry={snapshot.telemetry}
           lastError={snapshot.last_error}
           onStart={onStart}
@@ -86,18 +88,18 @@ export function ViolationsPage({
             <div className="flex items-center gap-2.5 rounded-xl border border-white/15 bg-[#07070A]/90 px-3 py-1.5 backdrop-blur-sm">
               <div className="flex items-center gap-1.5">
                 <span
-                  className={`h-3.5 w-3.5 rounded-full ${
-                    light === "RED" ? "bg-[#FF2E54] shadow-[0_0_10px_#FF2E54]" : "bg-[#33141A]"
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    light === "RED" ? "bg-red-500" : "bg-white/15"
                   }`}
                 />
                 <span
-                  className={`h-3.5 w-3.5 rounded-full ${
-                    light === "YELLOW" ? "bg-[#E1FF25] shadow-[0_0_10px_#E1FF25]" : "bg-[#332E14]"
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    light === "YELLOW" ? "bg-amber-400" : "bg-white/15"
                   }`}
                 />
                 <span
-                  className={`h-3.5 w-3.5 rounded-full ${
-                    light === "GREEN" ? "bg-[#10B981] shadow-[0_0_10px_#10B981]" : "bg-[#102B22]"
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    light === "GREEN" ? "bg-emerald-500" : "bg-white/15"
                   }`}
                 />
               </div>
@@ -112,10 +114,10 @@ export function ViolationsPage({
       {/* Right 40% (5 cols): Evidence Card + Violation Table */}
       <div className="flex min-h-0 flex-col gap-4 lg:col-span-5">
         {/* 1. Evidence Card */}
-        <div className="rounded-2xl border border-[#24242E] bg-[#111116] p-4">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#121216] p-4">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-xs font-bold text-white">Bằng chứng Vi phạm đang chọn</h3>
-            <span className="rounded-full border border-[#FF2E54]/60 bg-[#FF2E54]/20 px-2.5 py-0.5 font-mono text-[9px] font-bold text-white">
+            <h3 className="text-xs font-semibold text-white">Bằng chứng Vi phạm đang chọn</h3>
+            <span className="rounded-md border border-red-500/30 bg-red-500/10 px-2 py-0.5 font-mono text-[9px] font-semibold text-red-300">
               VƯỢT ĐÈN ĐỎ
             </span>
           </div>
@@ -123,59 +125,77 @@ export function ViolationsPage({
           {selected ? (
             <>
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <div className="flex h-28 items-center justify-center overflow-hidden rounded-lg border border-[#FF2E54]/40 bg-[#09090D]">
+                <button
+                  type="button"
+                  onClick={() => setPreviewItem(selected)}
+                  className="group space-y-1 text-left"
+                  title="Nhấn để phóng to ảnh vi phạm"
+                >
+                  <div className="relative flex h-28 items-center justify-center overflow-hidden rounded-lg border border-white/[0.10] bg-[#09090B] transition group-hover:border-white/35">
                     {selected.scene_image_url ? (
                       <img
                         src={selected.scene_image_url}
                         alt="Toàn cảnh vi phạm"
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-cover transition group-hover:scale-[1.03]"
                       />
                     ) : (
                       <span className="font-mono text-[10px] text-[#71717A]">Chưa có ảnh toàn cảnh</span>
                     )}
+                    <span className="absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-white opacity-0 transition group-hover:opacity-100">
+                      <Eye className="h-2.5 w-2.5" />
+                      Phóng to
+                    </span>
                   </div>
                   <div className="text-[10px] text-[#A1A1AA]">Ảnh toàn cảnh vượt vạch đỏ</div>
-                </div>
+                </button>
 
-                <div className="space-y-1">
-                  <div className="flex h-28 flex-col items-center justify-center overflow-hidden rounded-lg border border-[#FF64DA]/40 bg-[#09090D] p-2">
+                <button
+                  type="button"
+                  onClick={() => setPreviewItem(selected)}
+                  className="group space-y-1 text-left"
+                  title="Nhấn để phóng to ảnh biển số"
+                >
+                  <div className="relative flex h-28 flex-col items-center justify-center overflow-hidden rounded-lg border border-white/[0.10] bg-[#09090B] p-2 transition group-hover:border-white/35">
                     {selected.plate_image_url ? (
                       <img
                         src={selected.plate_image_url}
                         alt="Crop biển số"
-                        className="max-h-full max-w-full rounded object-contain"
+                        className="max-h-full max-w-full rounded object-contain transition group-hover:scale-[1.04]"
                       />
                     ) : (
-                      <div className="rounded border-2 border-[#0A0F29] bg-white px-3 py-1.5 font-mono text-lg font-bold text-[#09090B]">
+                      <div className="rounded border border-white/20 bg-white px-3 py-1.5 font-mono text-lg font-bold text-[#09090B]">
                         {selected.license_plate}
                       </div>
                     )}
+                    <span className="absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-white opacity-0 transition group-hover:opacity-100">
+                      <Eye className="h-2.5 w-2.5" />
+                      Phóng to
+                    </span>
                   </div>
                   <div className="text-[10px] text-[#A1A1AA]">Ảnh crop rõ nét biển số (OCR)</div>
-                </div>
+                </button>
               </div>
 
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <div className="rounded-lg bg-[#18181F] px-3 py-2">
+                <div className="rounded-lg border border-white/[0.06] bg-[#18181E] px-3 py-2">
                   <div className="text-[10px] text-[#71717A]">Biển số nhận diện</div>
-                  <div className="font-mono text-sm font-bold text-[#E1FF25]">
+                  <div className="font-mono text-sm font-bold text-white">
                     {selected.license_plate}
                   </div>
                 </div>
-                <div className="rounded-lg bg-[#18181F] px-3 py-2">
+                <div className="rounded-lg border border-white/[0.06] bg-[#18181E] px-3 py-2">
                   <div className="text-[10px] text-[#71717A]">Thời gian chính xác</div>
-                  <div className="font-mono text-xs font-bold text-white">
+                  <div className="font-mono text-xs font-semibold text-[#E4E4E7]">
                     {new Date(selected.occurred_at).toLocaleString("vi-VN", { hour12: false })}
                   </div>
                 </div>
-                <div className="rounded-lg bg-[#18181F] px-3 py-2">
+                <div className="rounded-lg border border-white/[0.06] bg-[#18181E] px-3 py-2">
                   <div className="text-[10px] text-[#71717A]">Loại phương tiện</div>
-                  <div className="text-xs font-bold capitalize text-white">{selected.vehicle_type}</div>
+                  <div className="text-xs font-semibold capitalize text-[#E4E4E7]">{selected.vehicle_type}</div>
                 </div>
-                <div className="rounded-lg bg-[#18181F] px-3 py-2">
+                <div className="rounded-lg border border-white/[0.06] bg-[#18181E] px-3 py-2">
                   <div className="text-[10px] text-[#71717A]">Độ tin cậy OCR</div>
-                  <div className="font-mono text-xs font-bold text-[#10B981]">
+                  <div className="font-mono text-xs font-semibold text-emerald-400">
                     {(selected.ocr_confidence * 100).toFixed(1)}% · PaddleOCR
                   </div>
                 </div>
@@ -255,37 +275,91 @@ export function ViolationsPage({
               return (
                 <button
                   key={v.id}
-                  onClick={() => setSelected(v)}
-                  className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
+                  type="button"
+                  onClick={() => {
+                    setSelected(v);
+                    setPreviewItem(v);
+                  }}
+                  title="Nhấn để xem ảnh bằng chứng đã ghi lại"
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition ${
                     isSel
-                      ? "border-[#E1FF25]/70 bg-[#1E1E28]"
-                      : "border-[#24242E] bg-[#18181F]/50 hover:bg-[#18181F]"
+                      ? "border-white/35 bg-[#202028]"
+                      : "border-white/[0.06] bg-[#18181E]/60 hover:border-white/20 hover:bg-[#1C1C24]"
                   }`}
                 >
-                  <span className={`font-mono text-xs font-bold ${isSel ? "text-[#E1FF25]" : "text-white"}`}>
+                  <span className="font-mono text-xs font-bold text-white">
                     {v.license_plate}
                   </span>
                   <span className="font-mono text-[10px] text-[#A1A1AA]">
                     {new Date(v.occurred_at).toLocaleTimeString("vi-VN", { hour12: false })}
                   </span>
                   <span className="text-[11px] capitalize text-[#A1A1AA]">{v.vehicle_type}</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${
-                      v.status === "verified"
-                        ? "bg-[#10B981]/20 text-[#34D399]"
-                        : v.status === "dismissed"
-                          ? "bg-white/10 text-[#71717A]"
-                          : "bg-[#E1FF25]/20 text-[#E1FF25]"
-                    }`}
-                  >
-                    {v.status === "verified" ? "Đã xác minh" : v.status === "dismissed" ? "Đã bỏ qua" : "Chờ duyệt"}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[9px] font-semibold ${
+                        v.status === "verified"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : v.status === "dismissed"
+                            ? "bg-white/[0.06] text-[#71717A]"
+                            : "bg-amber-500/15 text-amber-300"
+                      }`}
+                    >
+                      {v.status === "verified" ? "Đã xác minh" : v.status === "dismissed" ? "Đã bỏ qua" : "Chờ duyệt"}
+                    </span>
+                    <Eye className="h-3.5 w-3.5 text-[#A1A1AA]" />
+                  </div>
                 </button>
               );
             })}
           </div>
         </div>
       </div>
+
+      <ImagePreviewModal
+        open={Boolean(previewItem)}
+        onClose={() => setPreviewItem(null)}
+        title={previewItem ? `Bằng chứng Vi phạm · Biển số ${previewItem.license_plate}` : ""}
+        subtitle={
+          previewItem
+            ? `Ghi nhận lúc ${new Date(previewItem.occurred_at).toLocaleString("vi-VN", { hour12: false })} · Camera ${previewItem.camera_code}`
+            : undefined
+        }
+        badge="VƯỢT ĐÈN ĐỎ"
+        images={
+          previewItem
+            ? [
+                {
+                  label: "Ảnh toàn cảnh vượt vạch đỏ",
+                  url: previewItem.scene_image_url,
+                  emptyText: "Chưa có ảnh toàn cảnh cho bản ghi này.",
+                },
+                {
+                  label: "Ảnh crop biển số (PaddleOCR)",
+                  url: previewItem.plate_image_url,
+                  emptyText: "Chưa có ảnh crop biển số cho bản ghi này.",
+                },
+              ]
+            : []
+        }
+        meta={
+          previewItem
+            ? [
+                { label: "Biển số nhận diện", value: previewItem.license_plate },
+                { label: "Loại phương tiện", value: previewItem.vehicle_type },
+                { label: "Độ tin cậy OCR", value: `${(previewItem.ocr_confidence * 100).toFixed(1)}%` },
+                {
+                  label: "Trạng thái",
+                  value:
+                    previewItem.status === "verified"
+                      ? "Đã xác minh"
+                      : previewItem.status === "dismissed"
+                        ? "Đã bỏ qua"
+                        : "Chờ duyệt",
+                },
+              ]
+            : []
+        }
+      />
     </div>
   );
 }

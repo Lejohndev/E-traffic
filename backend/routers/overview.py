@@ -119,7 +119,7 @@ def get_live_event_feed(
                     id=f"acc_{a.id}",
                     event_type="ACCIDENT_CONFIRMED",
                     severity="danger",
-                    title=f"Tai nạn Mức {a.severity_level} · {a.location_name}",
+                    title=f"Phát hiện tai nạn · {a.location_name}",
                     description=f"Trạng thái: {a.status} · Tin cậy {round(a.confidence * 100, 1)}%",
                     camera_code=a.camera_code,
                     timestamp=a.detected_at,

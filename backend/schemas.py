@@ -23,7 +23,7 @@ class CameraCreate(BaseModel):
 class YouTubeSourceRequest(BaseModel):
     url: str = Field(..., examples=["https://www.youtube.com/watch?v=dQw4w9WgXcQ"])
     name: Optional[str] = None
-    location_name: str = "YouTube Live Camera"
+    location_name: str = "URL Live Camera"
     max_height: int = Field(720, ge=360, le=1080, description="Giới hạn độ phân giải giúp giữ FPS ổn định khi chạy AI")
     auto_start: bool = False
     mode: Literal["overview", "traffic_flow", "violations", "accident_sos"] = "overview"
@@ -36,6 +36,7 @@ class LocalVideoItem(BaseModel):
     size_mb: float
     roi_id: str = ""
     has_saved_roi: bool = False
+    location_name: str = ""
 
 
 class CameraOut(BaseModel):
@@ -61,6 +62,7 @@ class OverlaySettings(BaseModel):
 class StreamStartRequest(BaseModel):
     source: Optional[str] = None
     camera_code: Optional[str] = None
+    location_name: Optional[str] = None
     mode: Literal["overview", "traffic_flow", "violations", "accident_sos"] = "overview"
     conf_threshold: float = 0.25
     allow_right_turn: bool = False
@@ -123,7 +125,7 @@ class DensityThresholdsUpdate(BaseModel):
     medium_threshold: int = Field(..., ge=1, le=200)
     heavy_threshold: int = Field(..., ge=2, le=500)
     window_seconds: int = Field(60, ge=10, le=600)
-    confirm_hold_seconds: float = Field(0.5, ge=0.0, le=5.0)
+    confirm_hold_seconds: float = Field(1.0, ge=0.0, le=5.0)
     pcu_weights: Optional[PCUWeights] = None
 
 
@@ -155,7 +157,7 @@ class TrafficFlowSummaryOut(BaseModel):
     medium_threshold: int
     heavy_threshold: int
     window_seconds: int = 60
-    confirm_hold_seconds: float = 0.5
+    confirm_hold_seconds: float = 1.0
     pcu_weights: PCUWeights = Field(default_factory=PCUWeights)
     timeline_15m: List[ChartPoint]
 
@@ -198,6 +200,8 @@ class DispatchLogOut(BaseModel):
     status: str
     mode: str
     external_ref: Optional[str] = None
+    snapshot_url: Optional[str] = None
+    location_name: Optional[str] = None
     created_at: datetime
 
 
@@ -209,7 +213,7 @@ class AccidentIncidentOut(BaseModel):
     gps_lat: float
     gps_lng: float
     severity_level: int
-    severity_label: str = "Nghiêm trọng"
+    severity_label: str = "Tai nạn giao thông"
     confidence: float
     involved_track_ids: str
     snapshot_url: Optional[str] = None
@@ -221,10 +225,10 @@ class AccidentIncidentOut(BaseModel):
 
 class AccidentTriggerRequest(BaseModel):
     camera_code: str = "cam_nga_tu_a"
-    location_name: str = "Ngã tư A — Trần Duy Hưng"
+    location_name: Optional[str] = None
     gps_lat: float = 21.0285
     gps_lng: float = 105.8542
-    severity_level: int = Field(3, ge=1, le=3)
+    severity_level: int = Field(1, ge=1, le=3)
     confidence: float = Field(0.95, ge=0.0, le=1.0)
     involved_track_ids: List[int] = Field(default_factory=list)
     snapshot_path: Optional[str] = None

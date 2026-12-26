@@ -41,15 +41,16 @@ class Settings(BaseSettings):
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/1"
     USE_CELERY: bool = True
 
-    # Twilio Voice TTS (Gọi cấp cứu 115) — Tự động chuyển Mock/Demo nếu để trống
-    TWILIO_ACCOUNT_SID: str = ""
-    TWILIO_AUTH_TOKEN: str = ""
-    TWILIO_FROM_NUMBER: str = ""
-    EMERGENCY_TO_NUMBER: str = ""  # Số nhận cuộc gọi khẩn cấp (VD: +84...)
-
-    # Telegram Bot (Gửi ảnh & clip 10s tới nhóm CSGT) — Tự động chuyển Mock/Demo nếu để trống
+    # Telegram Bot — hỗ trợ 3 Bot & 3 tài khoản/nhóm riêng cho từng loại cảnh báo
+    # (Legacy TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID vẫn giữ làm fallback nếu chưa tách riêng)
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_CHAT_ID: str = ""
+    TELEGRAM_FLOW_BOT_TOKEN: str = ""
+    TELEGRAM_FLOW_CHAT_ID: str = ""
+    TELEGRAM_VIOLATION_BOT_TOKEN: str = ""
+    TELEGRAM_VIOLATION_CHAT_ID: str = ""
+    TELEGRAM_ACCIDENT_BOT_TOKEN: str = ""
+    TELEGRAM_ACCIDENT_CHAT_ID: str = ""
 
     # Thư mục lưu trữ dữ liệu & upload
     UPLOAD_DIR: str = str(CORE_DIR / "data" / "raw_videos" / "uploads")
@@ -58,9 +59,6 @@ class Settings(BaseSettings):
     RED_LIGHT_CSV_PATH: str = str(CORE_DIR / "data" / "lincense_data" / "red_light_violations.csv")
     ROI_CONFIG_PATH: str = str(CORE_DIR / "data" / "roi_config.json")
 
-    # Thời gian đếm ngược tự động gọi 115 (giây)
-    SOS_COUNTDOWN_SECONDS: int = 15
-
     @property
     def cors_origin_list(self) -> List[str]:
         if self.CORS_ORIGINS.strip() == "*":
@@ -68,17 +66,13 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     @property
-    def twilio_configured(self) -> bool:
-        return bool(
-            self.TWILIO_ACCOUNT_SID
-            and self.TWILIO_AUTH_TOKEN
-            and self.TWILIO_FROM_NUMBER
-            and self.EMERGENCY_TO_NUMBER
-        )
-
-    @property
     def telegram_configured(self) -> bool:
-        return bool(self.TELEGRAM_BOT_TOKEN and self.TELEGRAM_CHAT_ID)
+        return any([
+            bool(self.TELEGRAM_FLOW_BOT_TOKEN and self.TELEGRAM_FLOW_CHAT_ID),
+            bool(self.TELEGRAM_VIOLATION_BOT_TOKEN and self.TELEGRAM_VIOLATION_CHAT_ID),
+            bool(self.TELEGRAM_ACCIDENT_BOT_TOKEN and self.TELEGRAM_ACCIDENT_CHAT_ID),
+            bool(self.TELEGRAM_BOT_TOKEN and self.TELEGRAM_CHAT_ID),
+        ])
 
 
 settings = Settings()

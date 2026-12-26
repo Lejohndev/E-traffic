@@ -56,14 +56,17 @@ models/weights/*
 *.mov
 *.mkv
 *.webm
-# Giữ lại video nền nhẹ cho Trang chủ (nếu muốn ẩn luôn thì xóa dòng dưới)
+# Giữ lại video nền nhẹ cho Trang chủ và bản minh họa nhẹ cho README
 !frontend/public/homepage.mp4
+!demo/demo_highlight.mp4
+!demo/demo_preview.gif
 
 # -------------------- 6. Frontend (Node / Vite / TypeScript) --------------------
 node_modules/
 frontend/node_modules/
 frontend/dist/
 frontend/build/
+frontend/release/
 frontend/.vite/
 *.tsbuildinfo
 npm-debug.log*

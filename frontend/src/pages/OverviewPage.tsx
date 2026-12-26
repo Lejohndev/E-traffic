@@ -63,6 +63,20 @@ const ACCIDENT_TYPES = new Set([
   "EMERGENCY_115",
 ]);
 
+function stripHtmlTags(raw?: string | null): string {
+  if (!raw) return "";
+  return raw
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/\s*\n+\s*/g, " · ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function formatTime(iso: string): string {
   try {
     return new Date(iso).toLocaleString("vi-VN", {
@@ -198,7 +212,7 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
     }));
   }, [violations]);
 
-  // 3. Luồng thông báo Tai nạn & SOS 115
+  // 3. Luồng thông báo Phát hiện Tai nạn
   const accidentAlerts = useMemo(() => {
     const list: UnifiedAlert[] = [];
     if (activeIncident && activeIncident.status !== "cancelled") {
@@ -206,8 +220,8 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
         id: `active_inc_${activeIncident.id}`,
         category: "accidents",
         severity: "danger",
-        badge: activeIncident.status === "dispatched" ? "ĐÃ GỌI 115" : "SOS ĐANG KÍCH HOẠT",
-        title: `Tai nạn Mức ${activeIncident.severity_level} · ${activeIncident.location_name}`,
+        badge: activeIncident.status === "dispatched" ? "ĐÃ GỬI CẢNH BÁO" : "TAI NẠN KHẨN CẤP",
+        title: `Phát hiện tai nạn · ${activeIncident.location_name}`,
         description: `Độ tin cậy ${(activeIncident.confidence * 100).toFixed(1)}% · Trạng thái: ${activeIncident.status}`,
         timestamp: activeIncident.detected_at,
         camera: activeIncident.camera_code,
@@ -222,7 +236,7 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
           id: ev.id,
           category: "accidents",
           severity: ev.severity,
-          badge: "TAI NẠN · SOS",
+          badge: "TAI NẠN",
           title: ev.title,
           description: ev.description,
           timestamp: ev.timestamp,
@@ -233,14 +247,14 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
     }
 
     for (const log of dispatchLogs) {
-      if (log.channel.includes("115") || log.channel.includes("TELEGRAM") || log.incident_id) {
+      if (log.channel.includes("TELEGRAM") || log.incident_id) {
         list.push({
           id: `log_${log.id}`,
           category: "accidents",
-          severity: log.channel.includes("115") ? "danger" : "warning",
+          severity: "warning",
           badge: `${log.channel} (${log.mode})`,
-          title: log.status === "sent" ? "Đã điều phối khẩn cấp" : `Nhật ký điều phối · ${log.status}`,
-          description: log.message,
+          title: log.status === "sent" || log.status === "success" ? "Đã gửi cảnh báo Telegram" : `Nhật ký cảnh báo · ${log.status}`,
+          description: stripHtmlTags(log.message),
           timestamp: log.created_at,
           targetTab: "accident_sos",
         });
@@ -304,48 +318,48 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
       key: "all",
       title: "Tổng thông báo hội tụ",
       badge: t.running ? `LIVE · ${t.mode.toUpperCase()}` : "HỘI TỤ 3 LUỒNG",
-      badgeCls: "border-[#00E5FF]/50 bg-[#00E5FF]/15 text-[#00E5FF]",
+      badgeCls: "border-white/[0.12] bg-white/[0.06] text-[#E4E4E7]",
       value: String(totalAlerts).padStart(2, "0"),
-      valueCls: "font-mono text-white",
+      valueCls: "font-mono text-[#FAFAFA]",
       sub: t.running
         ? `Luồng AI đang chạy (${t.fps.toFixed(0)} FPS) — tự động cập nhật`
         : "Tất cả thông báo từ 3 phân hệ AI hội tụ tại đây",
-      bar: "#00E5FF",
+      bar: "#A1A1AA",
     },
     {
       key: "congestion",
       title: "Thông báo Mật độ & Ùn tắc",
       badge: t.running && t.mode === "traffic_flow" ? t.density_label.toUpperCase() : "PCU · LÀN",
-      badgeCls: "border-[#E1FF25]/50 bg-[#E1FF25]/15 text-[#E1FF25]",
+      badgeCls: "border-amber-500/25 bg-amber-500/10 text-amber-300",
       value: String(congestionAlerts.length).padStart(2, "0"),
-      valueCls: "font-mono text-[#E1FF25]",
+      valueCls: "font-mono text-[#FAFAFA]",
       sub:
         t.running && t.mode === "traffic_flow"
           ? `Hiện tại: ${(t.pcu_total ?? 0).toFixed(1)} PCU · ${t.window_total ?? 0} xe xác thực`
           : "Cảnh báo mật độ xe cao & cực kì cao theo từng làn",
-      bar: "#E1FF25",
+      bar: "#A1A1AA",
     },
     {
       key: "violations",
       title: "Vượt đèn đỏ & Biển số (LPR)",
       badge: pendingViolations > 0 ? `${pendingViolations} CHỜ DUYỆT` : "PADDLEOCR",
-      badgeCls: "border-[#FF64DA]/50 bg-[#FF64DA]/15 text-[#FF64DA]",
+      badgeCls: "border-white/[0.12] bg-white/[0.06] text-[#D4D4D8]",
       value: String(Math.max(violations.length, kpis?.red_light_violations_today ?? 0)).padStart(2, "0"),
-      valueCls: "font-mono text-[#FF64DA]",
+      valueCls: "font-mono text-[#FAFAFA]",
       sub: "Nhận diện biển số tự động & duyệt nhanh ngay tại đây",
-      bar: "#FF64DA",
+      bar: "#A1A1AA",
     },
     {
       key: "accidents",
-      title: "Phát hiện Tai nạn & SOS 115",
-      badge: activeIncident ? "SOS ACTIVE" : "GIÁM SÁT 24/7",
-      badgeCls: "border-[#FF2E54]/60 bg-[#FF2E54]/20 text-[#FF8DA1]",
+      title: "Phát hiện Tai nạn & Cảnh báo",
+      badge: activeIncident ? "CẢNH BÁO TAI NẠN" : "GIÁM SÁT 24/7",
+      badgeCls: "border-red-500/30 bg-red-500/10 text-red-300",
       value: String(Math.max(accidentAlerts.length, kpis?.accidents_today ?? 0)).padStart(2, "0"),
-      valueCls: "font-mono text-[#FF2E54]",
+      valueCls: "font-mono text-red-400",
       sub: activeIncident
-        ? `Đang có sự cố Mức ${activeIncident.severity_level} tại ${activeIncident.location_name}`
-        : "Thông báo va chạm, Telegram CSGT & lịch sử gọi 115",
-      bar: "#FF2E54",
+        ? `Đang có sự cố tai nạn tại ${activeIncident.location_name}`
+        : "Thông báo va chạm & cảnh báo Telegram tự động",
+      bar: "#A1A1AA",
     },
   ];
 
@@ -374,7 +388,6 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
               </div>
               <div className={`text-[28px] font-bold leading-none ${c.valueCls}`}>{c.value}</div>
               <div className="line-clamp-1 text-[11px] text-[#71717A]">{c.sub}</div>
-              <div className="h-[3px] w-full rounded-full" style={{ backgroundColor: c.bar }} />
             </button>
           );
         })}
@@ -470,14 +483,14 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
       {viewMode === "columns" ? (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-3">
           {/* Cột 1: Mật độ & Ùn tắc */}
-          <section className="flex min-h-[380px] flex-col rounded-2xl border border-[#24242E] bg-[#111116] p-4">
-            <div className="mb-3 flex items-center justify-between border-b border-[#24242E] pb-2.5">
+          <section className="flex min-h-[380px] flex-col rounded-2xl border border-white/[0.08] bg-[#121216] p-4">
+            <div className="mb-3 flex items-center justify-between border-b border-white/[0.08] pb-2.5">
               <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#E1FF25]/15 text-[#E1FF25]">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/[0.06] text-[#E4E4E7]">
                   <Activity className="h-4 w-4" />
                 </span>
                 <div>
-                  <h2 className="text-xs font-bold text-white">Mật độ xe &amp; Ùn tắc</h2>
+                  <h2 className="text-xs font-semibold text-white">Mật độ xe &amp; Ùn tắc</h2>
                   <p className="font-mono text-[10px] text-[#71717A]">
                     {filteredCongestion.length} thông báo · PCU theo làn
                   </p>
@@ -486,7 +499,7 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
               <button
                 type="button"
                 onClick={() => onNavigateTab("traffic_flow")}
-                className="flex items-center gap-1 rounded-lg border border-[#E1FF25]/40 bg-[#E1FF25]/10 px-2.5 py-1 text-[10px] font-bold text-[#E1FF25] transition hover:bg-[#E1FF25]/20"
+                className="flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#1C1C22] px-2.5 py-1 text-[10px] font-semibold text-[#E4E4E7] transition hover:bg-[#26262E]"
               >
                 Mở tab
                 <ArrowUpRight className="h-3 w-3" />
@@ -495,7 +508,7 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
 
             <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
               {filteredCongestion.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#24242E] bg-[#18181F]/40 p-5 text-center text-xs text-[#71717A]">
+                <div className="rounded-xl border border-dashed border-white/[0.08] bg-white/[0.02] p-5 text-center text-xs text-[#71717A]">
                   Chưa có cảnh báo mật độ xe cao / cực kì cao nào.
                 </div>
               ) : (
@@ -504,16 +517,16 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
                     key={item.id}
                     className={`rounded-xl border p-3 ${
                       item.severity === "danger"
-                        ? "border-[#FF2E54]/45 bg-[#FF2E54]/8"
-                        : "border-[#E1FF25]/40 bg-[#E1FF25]/6"
+                        ? "border-red-500/30 bg-red-500/[0.06]"
+                        : "border-amber-500/25 bg-amber-500/[0.05]"
                     }`}
                   >
                     <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[9px]">
                       <span
-                        className={`rounded-full px-2 py-0.5 font-bold ${
+                        className={`rounded-md px-2 py-0.5 font-semibold ${
                           item.severity === "danger"
-                            ? "bg-[#FF2E54] text-white"
-                            : "bg-[#E1FF25] text-[#09090B]"
+                            ? "bg-red-500/20 text-red-300"
+                            : "bg-amber-500/20 text-amber-300"
                         }`}
                       >
                         {item.badge}
@@ -523,14 +536,14 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
                         {formatTime(item.timestamp)}
                       </span>
                     </div>
-                    <div className="text-xs font-bold text-white">{item.title}</div>
-                    <div className="mt-0.5 text-[11px] text-[#D4D4D8]">{item.description}</div>
+                    <div className="text-xs font-semibold text-white">{item.title}</div>
+                    <div className="mt-0.5 text-[11px] text-[#A1A1AA]">{item.description}</div>
                     <div className="mt-2 flex items-center justify-between">
                       <span className="font-mono text-[9px] text-[#71717A]">{item.camera || "cam_tuyen_duong"}</span>
                       <button
                         type="button"
                         onClick={() => onNavigateTab("traffic_flow")}
-                        className="flex items-center gap-1 text-[10px] font-bold text-[#E1FF25] hover:underline"
+                        className="flex items-center gap-1 text-[10px] font-semibold text-[#E4E4E7] hover:text-white hover:underline"
                       >
                         <Send className="h-2.5 w-2.5" />
                         Kiểm tra làn
@@ -543,14 +556,14 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
           </section>
 
           {/* Cột 2: Vượt đèn đỏ & Biển số */}
-          <section className="flex min-h-[380px] flex-col rounded-2xl border border-[#24242E] bg-[#111116] p-4">
-            <div className="mb-3 flex items-center justify-between border-b border-[#24242E] pb-2.5">
+          <section className="flex min-h-[380px] flex-col rounded-2xl border border-white/[0.08] bg-[#121216] p-4">
+            <div className="mb-3 flex items-center justify-between border-b border-white/[0.08] pb-2.5">
               <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FF64DA]/15 text-[#FF64DA]">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/[0.06] text-[#E4E4E7]">
                   <ScanLine className="h-4 w-4" />
                 </span>
                 <div>
-                  <h2 className="text-xs font-bold text-white">Vượt đèn đỏ &amp; Biển số</h2>
+                  <h2 className="text-xs font-semibold text-white">Vượt đèn đỏ &amp; Biển số</h2>
                   <p className="font-mono text-[10px] text-[#71717A]">
                     {filteredViolations.length} vi phạm · PaddleOCR LPR
                   </p>
@@ -559,7 +572,7 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
               <button
                 type="button"
                 onClick={() => onNavigateTab("violations")}
-                className="flex items-center gap-1 rounded-lg border border-[#FF64DA]/40 bg-[#FF64DA]/10 px-2.5 py-1 text-[10px] font-bold text-[#FF64DA] transition hover:bg-[#FF64DA]/20"
+                className="flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#1C1C22] px-2.5 py-1 text-[10px] font-semibold text-[#E4E4E7] transition hover:bg-[#26262E]"
               >
                 Mở tab
                 <ArrowUpRight className="h-3 w-3" />
@@ -568,7 +581,7 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
 
             <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
               {filteredViolations.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#24242E] bg-[#18181F]/40 p-5 text-center text-xs text-[#71717A]">
+                <div className="rounded-xl border border-dashed border-white/[0.08] bg-white/[0.02] p-5 text-center text-xs text-[#71717A]">
                   Chưa ghi nhận phương tiện vượt đèn đỏ nào.
                 </div>
               ) : (
@@ -577,10 +590,10 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
                   return (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-[#FF64DA]/35 bg-[#18181F]/80 p-3"
+                      className="rounded-xl border border-white/[0.08] bg-[#18181E] p-3"
                     >
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <span className="rounded-md border border-[#FF64DA]/50 bg-[#FF64DA]/15 px-2 py-0.5 font-mono text-xs font-extrabold tracking-wider text-white">
+                        <span className="rounded-md border border-white/[0.15] bg-white/[0.06] px-2 py-0.5 font-mono text-xs font-bold tracking-wider text-white">
                           {v.license_plate || "UNKNOWN"}
                         </span>
                         <span className="font-mono text-[9px] text-[#A1A1AA]">
@@ -589,18 +602,18 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
                       </div>
                       <div className="flex items-start justify-between gap-2.5">
                         <div className="min-w-0 flex-1">
-                          <div className="text-[11px] font-semibold text-[#E4E4E7]">
+                          <div className="text-[11px] font-medium text-[#E4E4E7]">
                             {v.vehicle_type} · OCR {(v.ocr_confidence * 100).toFixed(0)}%
                           </div>
                           <div className="mt-0.5 font-mono text-[10px] text-[#A1A1AA]">
-                            Tín hiệu: <span className="font-bold text-[#FF2E54]">{v.light_state}</span> ·{" "}
+                            Tín hiệu: <span className="font-semibold text-red-400">{v.light_state}</span> ·{" "}
                             <span
                               className={
                                 v.status === "verified"
-                                  ? "text-[#34D399]"
+                                  ? "text-emerald-400"
                                   : v.status === "dismissed"
                                     ? "text-[#71717A]"
-                                    : "text-[#E1FF25]"
+                                    : "text-amber-300"
                               }
                             >
                               {item.badge}
@@ -611,7 +624,7 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
                           <button
                             type="button"
                             onClick={() => setPreviewImg(item.imageUrl || null)}
-                            className="h-12 w-16 shrink-0 overflow-hidden rounded-lg border border-white/15 bg-black"
+                            className="h-12 w-16 shrink-0 overflow-hidden rounded-lg border border-white/[0.12] bg-black"
                             title="Xem ảnh bằng chứng"
                           >
                             <img
@@ -623,12 +636,12 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
                         )}
                       </div>
                       {v.status === "pending" && (
-                        <div className="mt-2 flex items-center gap-1.5 border-t border-white/5 pt-2">
+                        <div className="mt-2 flex items-center gap-1.5 border-t border-white/[0.06] pt-2">
                           <button
                             type="button"
                             disabled={busyId === v.id}
                             onClick={() => handleQuickViolationStatus(v.id, "verified")}
-                            className="flex flex-1 items-center justify-center gap-1 rounded-md bg-[#10B981]/20 py-1 text-[10px] font-bold text-[#34D399] transition hover:bg-[#10B981]/30 disabled:opacity-50"
+                            className="flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-500/15 py-1 text-[10px] font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
                           >
                             <CheckCircle2 className="h-3 w-3" />
                             Xác nhận
@@ -637,7 +650,7 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
                             type="button"
                             disabled={busyId === v.id}
                             onClick={() => handleQuickViolationStatus(v.id, "dismissed")}
-                            className="flex flex-1 items-center justify-center gap-1 rounded-md bg-white/5 py-1 text-[10px] font-bold text-[#A1A1AA] transition hover:bg-white/10 hover:text-white disabled:opacity-50"
+                            className="flex flex-1 items-center justify-center gap-1 rounded-md bg-white/[0.05] py-1 text-[10px] font-semibold text-[#A1A1AA] transition hover:bg-white/10 hover:text-white disabled:opacity-50"
                           >
                             <XCircle className="h-3 w-3" />
                             Bỏ qua
@@ -651,24 +664,24 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
             </div>
           </section>
 
-          {/* Cột 3: Tai nạn & Cấp cứu SOS 115 */}
-          <section className="flex min-h-[380px] flex-col rounded-2xl border border-[#24242E] bg-[#111116] p-4">
-            <div className="mb-3 flex items-center justify-between border-b border-[#24242E] pb-2.5">
+          {/* Cột 3: Phát hiện Tai nạn & Cảnh báo */}
+          <section className="flex min-h-[380px] flex-col rounded-2xl border border-white/[0.08] bg-[#121216] p-4">
+            <div className="mb-3 flex items-center justify-between border-b border-white/[0.08] pb-2.5">
               <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FF2E54]/15 text-[#FF2E54]">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-500/10 text-red-400">
                   <ShieldAlert className="h-4 w-4" />
                 </span>
                 <div>
-                  <h2 className="text-xs font-bold text-white">Tai nạn &amp; Cấp cứu SOS</h2>
+                  <h2 className="text-xs font-semibold text-white">Phát hiện Tai nạn</h2>
                   <p className="font-mono text-[10px] text-[#71717A]">
-                    {filteredAccidents.length} thông báo · CSGT &amp; 115
+                    {filteredAccidents.length} thông báo · Telegram
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigateTab("accident_sos")}
-                className="flex items-center gap-1 rounded-lg border border-[#FF2E54]/45 bg-[#FF2E54]/15 px-2.5 py-1 text-[10px] font-bold text-[#FF8DA1] transition hover:bg-[#FF2E54]/25"
+                className="flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#1C1C22] px-2.5 py-1 text-[10px] font-semibold text-[#E4E4E7] transition hover:bg-[#26262E]"
               >
                 Mở tab
                 <ArrowUpRight className="h-3 w-3" />
@@ -677,7 +690,7 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
 
             <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
               {filteredAccidents.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#24242E] bg-[#18181F]/40 p-5 text-center text-xs text-[#71717A]">
+                <div className="rounded-xl border border-dashed border-white/[0.08] bg-white/[0.02] p-5 text-center text-xs text-[#71717A]">
                   Không có sự cố tai nạn nào. Hệ thống đang giám sát an toàn.
                 </div>
               ) : (
@@ -686,16 +699,16 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
                     key={item.id}
                     className={`rounded-xl border p-3 ${
                       item.severity === "danger"
-                        ? "border-[#FF2E54]/55 bg-gradient-to-r from-[#2D0814] to-[#18181F]"
-                        : "border-[#F59E0B]/40 bg-[#18181F]/80"
+                        ? "border-red-500/35 bg-red-500/[0.07]"
+                        : "border-white/[0.08] bg-[#18181E]"
                     }`}
                   >
                     <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[9px]">
                       <span
-                        className={`rounded-full px-2 py-0.5 font-bold ${
+                        className={`rounded-md px-2 py-0.5 font-semibold ${
                           item.severity === "danger"
-                            ? "bg-[#FF2E54] text-white"
-                            : "bg-[#F59E0B]/20 text-[#FBBF24]"
+                            ? "bg-red-500/20 text-red-300"
+                            : "bg-amber-500/15 text-amber-300"
                         }`}
                       >
                         {item.badge}
@@ -704,8 +717,8 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
                     </div>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold text-white">{item.title}</div>
-                        <div className="mt-0.5 text-[11px] leading-snug text-[#D4D4D8]">
+                        <div className="text-xs font-semibold text-white">{item.title}</div>
+                        <div className="mt-0.5 text-[11px] leading-snug text-[#A1A1AA]">
                           {item.description}
                         </div>
                       </div>
@@ -713,7 +726,7 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
                         <button
                           type="button"
                           onClick={() => setPreviewImg(item.imageUrl || null)}
-                          className="h-12 w-16 shrink-0 overflow-hidden rounded-lg border border-[#FF2E54]/40 bg-black"
+                          className="h-12 w-16 shrink-0 overflow-hidden rounded-lg border border-white/[0.12] bg-black"
                         >
                           <img src={item.imageUrl} alt="Tai nạn" className="h-full w-full object-cover" />
                         </button>
@@ -723,10 +736,10 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
                       <button
                         type="button"
                         onClick={() => onNavigateTab("accident_sos")}
-                        className="flex items-center gap-1 text-[10px] font-bold text-[#FF8DA1] hover:underline"
+                        className="flex items-center gap-1 text-[10px] font-semibold text-red-300 hover:underline"
                       >
                         <AlertTriangle className="h-2.5 w-2.5" />
-                        Xử lý SOS 115
+                        Xem chi tiết tai nạn
                       </button>
                     </div>
                   </div>
@@ -738,14 +751,15 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
       ) : (
         /* Unified Chronological Timeline View */
         <div className="flex min-h-[380px] flex-1 flex-col rounded-2xl border border-[#24242E] bg-[#111116] p-4">
-          <div className="mb-3 flex items-center justify-between border-b border-[#24242E] pb-2.5">
+          <div className="mb-3 flex items-center justify-between border-b border-white/[0.08] pb-2.5">
             <div className="flex items-center gap-2">
-              <Bell className="h-4 w-4 text-[#00E5FF]" />
-              <h2 className="text-xs font-bold text-white">
+              <Bell className="h-4 w-4 text-[#D4D4D8]" />
+              <h2 className="text-xs font-semibold text-white">
                 Dòng thời gian Thông báo Hội tụ ({timelineAlerts.length} sự kiện)
               </h2>
             </div>
-            <span className="rounded-full border border-[#10B981]/50 bg-[#10B981]/15 px-2.5 py-0.5 font-mono text-[9px] font-bold text-[#34D399]">
+            <span className="flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-2.5 py-0.5 font-mono text-[9px] font-semibold text-[#D4D4D8]">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               REALTIME SYNC
             </span>
           </div>
@@ -759,10 +773,10 @@ export function OverviewPage({ snapshot, onNavigateTab }: OverviewPageProps) {
               timelineAlerts.map((item) => {
                 const catStyle =
                   item.category === "congestion"
-                    ? "border-[#E1FF25]/40 text-[#E1FF25] bg-[#E1FF25]/10"
+                    ? "border-amber-500/30 text-amber-300 bg-amber-500/10"
                     : item.category === "violations"
-                      ? "border-[#FF64DA]/40 text-[#FF64DA] bg-[#FF64DA]/10"
-                      : "border-[#FF2E54]/45 text-[#FF8DA1] bg-[#FF2E54]/15";
+                      ? "border-white/[0.15] text-[#E4E4E7] bg-white/[0.06]"
+                      : "border-red-500/30 text-red-300 bg-red-500/10";
                 const catLabel =
                   item.category === "congestion"
                     ? "MẬT ĐỘ & ÙN TẮC"

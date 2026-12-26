@@ -13,6 +13,7 @@ Tuân thủ kiến trúc Event-Driven & Kỹ năng e-Traffic Developer (skill/In
 """
 
 import argparse
+from collections import deque
 import math
 import os
 import sys
@@ -130,12 +131,17 @@ class _Dinov2Embeddings(nn.Module):
         self.patch_embeddings = nn.Module()
         self.patch_embeddings.projection = nn.Conv2d(3, hidden_size, kernel_size=patch_size, stride=patch_size)
         self.patch_size = patch_size
+        self._pos_cache_key: Optional[Tuple[int, int, torch.device, torch.dtype]] = None
+        self._pos_cache_val: Optional[torch.Tensor] = None
 
     def interpolate_pos_encoding(self, embeddings: torch.Tensor, height: int, width: int) -> torch.Tensor:
         num_patches = embeddings.shape[1] - 1
         num_positions = self.position_embeddings.shape[1] - 1
         if num_patches == num_positions and height == width:
             return self.position_embeddings
+        cache_key = (height, width, embeddings.device, embeddings.dtype)
+        if self._pos_cache_key == cache_key and self._pos_cache_val is not None:
+            return self._pos_cache_val
         class_pos_embed = self.position_embeddings[:, :1]
         patch_pos_embed = self.position_embeddings[:, 1:]
         dim = embeddings.shape[-1]
@@ -144,10 +150,13 @@ class _Dinov2Embeddings(nn.Module):
         sqrt_num_positions = int(math.sqrt(num_positions))
         patch_pos_embed = patch_pos_embed.reshape(1, sqrt_num_positions, sqrt_num_positions, dim).permute(0, 3, 1, 2)
         patch_pos_embed = F.interpolate(
-            patch_pos_embed, size=(h0, w0), mode="bicubic", align_corners=False, antialias=False
-        )
+            patch_pos_embed.float(), size=(h0, w0), mode="bicubic", align_corners=False, antialias=False
+        ).to(dtype=embeddings.dtype)
         patch_pos_embed = patch_pos_embed.permute(0, 2, 3, 1).view(1, -1, dim)
-        return torch.cat((class_pos_embed, patch_pos_embed), dim=1)
+        pos_enc = torch.cat((class_pos_embed.to(dtype=embeddings.dtype), patch_pos_embed), dim=1)
+        self._pos_cache_key = cache_key
+        self._pos_cache_val = pos_enc
+        return pos_enc
 
     def forward(self, pixel_values: torch.Tensor) -> torch.Tensor:
         B, C, H, W = pixel_values.shape
@@ -347,6 +356,8 @@ class RFDETRAccidentNet(nn.Module):
         self.bbox_embed = _MLP(256, 256, 4, 3)
         self.refpoint_embed = nn.Embedding(num_queries * group_detr, 4)
         self.query_feat = nn.Embedding(num_queries * group_detr, 256)
+        self._proposals_cache_key: Optional[Tuple[int, int, torch.device, torch.dtype]] = None
+        self._proposals_cache_val: Optional[torch.Tensor] = None
 
     def forward(self, pixel_values: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         B, C, H, W = pixel_values.shape
@@ -363,14 +374,21 @@ class RFDETRAccidentNet(nn.Module):
         proj = self.backbone[0].projector.stages[0](cat_feats)
         src = proj.flatten(2).transpose(1, 2)
 
-        grid_y, grid_x = torch.meshgrid(
-            torch.linspace(0.5 / h_p, 1.0 - 0.5 / h_p, h_p, dtype=src.dtype, device=src.device),
-            torch.linspace(0.5 / w_p, 1.0 - 0.5 / w_p, w_p, dtype=src.dtype, device=src.device),
-            indexing="ij",
-        )
-        grid_xy = torch.stack([grid_x, grid_y], dim=-1).view(1, -1, 2).expand(B, -1, -1)
-        wh = torch.full_like(grid_xy, 0.05)
-        proposals = torch.cat([grid_xy, wh], dim=-1)
+        prop_key = (h_p, w_p, src.device, src.dtype)
+        if self._proposals_cache_key == prop_key and self._proposals_cache_val is not None:
+            proposals = self._proposals_cache_val.expand(B, -1, -1)
+        else:
+            grid_y, grid_x = torch.meshgrid(
+                torch.linspace(0.5 / h_p, 1.0 - 0.5 / h_p, h_p, dtype=src.dtype, device=src.device),
+                torch.linspace(0.5 / w_p, 1.0 - 0.5 / w_p, w_p, dtype=src.dtype, device=src.device),
+                indexing="ij",
+            )
+            grid_xy = torch.stack([grid_x, grid_y], dim=-1).view(1, -1, 2)
+            wh = torch.full_like(grid_xy, 0.05)
+            base_proposals = torch.cat([grid_xy, wh], dim=-1)
+            self._proposals_cache_key = prop_key
+            self._proposals_cache_val = base_proposals
+            proposals = base_proposals.expand(B, -1, -1)
 
         enc_mem = self.transformer.enc_output_norm[0](self.transformer.enc_output[0](src))
         enc_logits = self.transformer.enc_out_class_embed[0](enc_mem)
@@ -440,8 +458,9 @@ class AccidentDetector:
             self.device = "cuda" if torch.cuda.is_available() else "cpu"
         else:
             self.device = device
+        self.use_half = str(self.device).startswith("cuda")
 
-        print(f"[AccidentDetector] Đang nạp mô hình tai nạn từ: {self.model_path} trên thiết bị: {self.device}")
+        print(f"[AccidentDetector] Đang nạp mô hình tai nạn từ: {self.model_path} trên thiết bị: {self.device} (FP16={self.use_half})")
         self.backend_type = "rfdetr"
         self.model: Any = None
         self.names: Dict[int, str] = {}
@@ -456,9 +475,11 @@ class AccidentDetector:
         self._internal_veh_detector = None
         self._internal_veh_tracker = None
 
-        # Lưu lịch sử vận tốc cực đại của từng Track ID, vị trí người đi xe 2 bánh và điểm neo tai nạn
+        # Lưu lịch sử vận tốc cửa sổ trượt (chống sai số phối cảnh xa) của từng Track ID, vị trí va chạm bị khuất và điểm neo tai nạn
         self.vehicle_max_speeds: Dict[int, float] = {}
+        self.vehicle_recent_speeds: Dict[int, deque] = {}
         self.recent_vru_boxes: List[Dict[str, Any]] = []
+        self.recent_crash_boxes: List[Dict[str, Any]] = []
         self.accident_spots: List[Dict[str, Any]] = []
 
         # Trạng thái màng lọc xác thực thời gian (Temporal Confirmation Filter)
@@ -517,6 +538,7 @@ class AccidentDetector:
             from core.detection.vehicle_detect import VehicleDetector
             from core.detection.tracker import VehicleTracker
             self._internal_veh_detector = VehicleDetector(conf_threshold=0.20, device=self.device)
+            self._internal_veh_detector.imgsz = 640
             self._internal_veh_tracker = VehicleTracker(history_length=30, only_roi=False, confirm_time=0.3)
 
     def set_roi_zones(self, roi_zones: List[Dict[str, Any]]) -> None:
@@ -572,7 +594,9 @@ class AccidentDetector:
         self.total_accident_frames = 0
         self.last_confirmed_frame = -1
         self.vehicle_max_speeds.clear()
+        self.vehicle_recent_speeds.clear()
         self.recent_vru_boxes.clear()
+        self.recent_crash_boxes.clear()
         self.accident_spots.clear()
 
     def _infer_raw(self, frame: np.ndarray, conf_thresh: float) -> List[Dict[str, Any]]:
@@ -584,14 +608,17 @@ class AccidentDetector:
 
         if self.backend_type == "rfdetr":
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            resized = cv2.resize(rgb, (self.input_resolution, self.input_resolution))
-            inp = torch.from_numpy(resized).permute(2, 0, 1).float().unsqueeze(0).to(self.device) / 255.0
+            resized = cv2.resize(rgb, (self.input_resolution, self.input_resolution), interpolation=cv2.INTER_LINEAR)
+            inp = torch.from_numpy(resized).to(device=self.device, non_blocking=True)
+            inp = inp.permute(2, 0, 1).float().unsqueeze(0).div_(255.0)
             inp = (inp - self._mean) / self._std
 
-            with torch.no_grad():
+            with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.float16, enabled=self.use_half):
                 logits, pred_boxes = self.model(inp)
-                probs = logits.sigmoid()[0]       # [300, 3]
-                boxes_cxcywh = pred_boxes[0]      # [300, 4]
+
+            with torch.inference_mode():
+                probs = logits.float().sigmoid()[0]       # [300, 3]
+                boxes_cxcywh = pred_boxes.float()[0]      # [300, 4]
 
                 acc_probs = probs[:, self.accident_class_ids]
                 max_scores, cls_offsets = acc_probs.max(dim=-1)
@@ -626,7 +653,14 @@ class AccidentDetector:
                         raw_scores.append(round(float(sel_scores[idx].cpu()), 4))
                         raw_classes.append(sel_cls[int(idx)])
         else:
-            results = self.model(frame, conf=conf_thresh, iou=self.iou_threshold, device=self.device, verbose=False)
+            results = self.model(
+                frame,
+                conf=conf_thresh,
+                iou=self.iou_threshold,
+                device=self.device,
+                half=self.use_half,
+                verbose=False,
+            )
             result = results[0]
             if result.boxes is not None and len(result.boxes) > 0:
                 for box in result.boxes:
@@ -680,14 +714,23 @@ class AccidentDetector:
             vb = getattr(v, "bbox", v.get("bbox", [0, 0, 0, 0]))
             cx, cy = getattr(v, "centroid", v.get("centroid", (0.0, 0.0)))
             if tid >= 0 and hits >= 3:
-                self.vehicle_max_speeds[tid] = max(self.vehicle_max_speeds.get(tid, 0.0), spd)
-                max_s = self.vehicle_max_speeds[tid]
-                if cls_name in ("bicycle", "motorcycle", "person") and max_s >= 2.0 * scale and dist >= 12.0 * scale:
+                if tid not in self.vehicle_recent_speeds:
+                    self.vehicle_recent_speeds[tid] = deque(maxlen=40)
+                self.vehicle_recent_speeds[tid].append(spd)
+                recent_max = max(self.vehicle_recent_speeds[tid])
+                self.vehicle_max_speeds[tid] = recent_max
+                if cls_name in ("bicycle", "motorcycle", "person") and recent_max >= 2.0 * scale and dist >= 12.0 * scale:
                     self.recent_vru_boxes.append({"bbox": vb, "centroid": (cx, cy), "age": 0})
+                if recent_max >= 7.5 * scale and dist >= 25.0 * scale and spd <= 5.0 * scale and spd <= 0.32 * recent_max:
+                    self.recent_crash_boxes.append({"bbox": vb, "centroid": (cx, cy), "age": 0})
 
         for rv in self.recent_vru_boxes:
             rv["age"] += 1
         self.recent_vru_boxes = [rv for rv in self.recent_vru_boxes if rv["age"] <= 45]
+
+        for rc in self.recent_crash_boxes:
+            rc["age"] += 1
+        self.recent_crash_boxes = [rc for rc in self.recent_crash_boxes if rc["age"] <= 35]
 
         matched_spot_indices = set()
         confirmed_boxes: List[Dict[str, Any]] = []
@@ -697,48 +740,69 @@ class AccidentDetector:
             inner_vehicles = []
             for v in active_vehicles:
                 cx, cy = getattr(v, "centroid", v.get("centroid", (0.0, 0.0)))
-                if bx[0] <= cx <= bx[2] and bx[1] <= cy <= bx[3]:
+                vb = getattr(v, "bbox", v.get("bbox", [0, 0, 0, 0]))
+                if (bx[0] <= cx <= bx[2] and bx[1] <= cy <= bx[3]) or compute_box_iou(bx, vb) >= 0.20:
                     inner_vehicles.append(v)
 
             # Phân tích trạng thái giảm tốc đột ngột sau va chạm của các xe trong vùng nghi vấn
             crashed_stopped_vehs = []
             high_energy_vehs = []
+            slow_established_vehs = []
             fallen_vru_vehs = []
             for v in inner_vehicles:
                 tid = getattr(v, "track_id", v.get("track_id", -1))
+                hits = int(getattr(v, "hits", v.get("hits", 0)))
                 spd = float(getattr(v, "speed_px", v.get("speed_px", 0.0)))
                 dist = float(getattr(v, "distance_travelled", v.get("distance_travelled", 0.0)))
                 cls_name = str(getattr(v, "class_name", v.get("class_name", ""))).lower()
                 max_spd = self.vehicle_max_speeds.get(tid, 0.0)
 
+                if hits >= 3 and spd <= 3.5 * scale:
+                    slow_established_vehs.append((tid, spd, max_spd))
+
                 if max_spd >= 7.5 * scale and dist >= 20.0 * scale:
-                    high_energy_vehs.append((v, spd, max_spd, dist))
-                    if spd <= 2.6 * scale and spd <= 0.30 * max_spd and dist >= 25.0 * scale:
+                    high_energy_vehs.append((v, tid, spd, max_spd, dist))
+                    if spd <= 2.8 * scale and spd <= 0.30 * max_spd and dist >= 25.0 * scale:
                         crashed_stopped_vehs.append(v)
 
                 if cls_name in ("bicycle", "motorcycle", "person") and max_spd >= 2.0 * scale:
                     if spd <= 1.2 * scale and spd <= 0.35 * max_spd:
                         fallen_vru_vehs.append(v)
 
-            # Trường hợp xe 2 bánh vừa di chuyển vào vùng này rồi bị lật/ngã (biến dạng khiến detector xe thường mất dấu tạm thời)
+            # Trường hợp xe 2 bánh hoặc ô tô vừa va chạm/giảm tốc mạnh rồi bị biến dạng, khói/đèn che khuất làm mất dấu YOLO tạm thời
             has_flipped_vru = False
+            has_occluded_wreckage = False
             if not inner_vehicles and cand.get("confidence", 0.0) >= 0.70:
                 for rv in self.recent_vru_boxes:
                     rcx, rcy = rv["centroid"]
                     if (bx[0] <= rcx <= bx[2] and bx[1] <= rcy <= bx[3]) or compute_box_iou(bx, rv["bbox"]) >= 0.20:
                         has_flipped_vru = True
                         break
+                if not has_flipped_vru:
+                    for rc in self.recent_crash_boxes:
+                        rcx, rcy = rc["centroid"]
+                        if (bx[0] <= rcx <= bx[2] and bx[1] <= rcy <= bx[3]) or compute_box_iou(bx, rc["bbox"]) >= 0.20:
+                            has_occluded_wreckage = True
+                            break
 
-            # Trường hợp 2 xe tốc độ cao vừa đâm trực diện trong cùng vùng và đang giảm tốc mạnh
+            # Trường hợp 2 xe tốc độ cao đâm trực diện, hoặc 1 xe tốc độ cao đâm đuôi/ngang vào xe đang chạy chậm phía trước và mất >= 65% vận tốc
             has_multi_car_impact = (
                 len(high_energy_vehs) >= 2
-                and any(spd <= 3.5 * scale and spd <= 0.38 * max_spd for _, spd, max_spd, _ in high_energy_vehs)
+                and any(spd <= 3.5 * scale and spd <= 0.38 * max_spd for _, _, spd, max_spd, _ in high_energy_vehs)
+            )
+            has_rear_end_impact = any(
+                spd <= 6.0 * scale
+                and spd <= 0.35 * max_spd
+                and any(other_tid != he_tid for other_tid, _, _ in slow_established_vehs)
+                for _, he_tid, spd, max_spd, _ in high_energy_vehs
             )
             has_crash_signature = (
                 bool(crashed_stopped_vehs)
                 or has_multi_car_impact
+                or has_rear_end_impact
                 or bool(fallen_vru_vehs)
                 or has_flipped_vru
+                or has_occluded_wreckage
             )
 
             # Đối chiếu với các điểm neo hiện trường tai nạn (Spatial Anchor Spots)
@@ -785,6 +849,8 @@ class AccidentDetector:
         for idx, spot in enumerate(self.accident_spots):
             if idx not in matched_spot_indices:
                 spot["missed"] += 1
+                if not spot["confirmed"]:
+                    spot["streak"] = max(0, spot["streak"] - 1)
         self.accident_spots = [sp for sp in self.accident_spots if sp["missed"] <= 15]
 
         return confirmed_boxes
@@ -895,6 +961,7 @@ class AccidentDetector:
 
 def stream_accident_detection(
     video_source: Optional[Union[str, int]] = None,
+    roi_source: Optional[Union[str, int]] = None,
     model_path: str = ACCIDENT_MODEL_DEFAULT,
     conf_threshold: float = 0.50,
     roi_file: str = ROI_CONFIG_FILE,
@@ -918,6 +985,7 @@ def stream_accident_detection(
     from core.detection.tracker import VehicleTracker
 
     resolved_src = resolve_video_source(video_source, fallback=SAMPLE_VIDEO_ACCIDENT)
+    roi_lookup_src = roi_source or video_source or resolved_src
     live_mode = is_live_stream(resolved_src)
 
     stream = VideoStream(resolved_src, reconnect=live_mode, threaded=threaded and live_mode)
@@ -928,7 +996,7 @@ def stream_accident_detection(
     if use_grid:
         if draw_roi or redraw_roi:
             roi_zones = select_roi_interactive(
-                video_source=resolved_src,
+                video_source=roi_lookup_src,
                 save_path=roi_file,
                 force_redraw=redraw_roi,
             )
@@ -936,7 +1004,7 @@ def stream_accident_detection(
             roi_zones = load_roi_from_file(
                 roi_file,
                 target_size=(width, height),
-                video_source=resolved_src,
+                video_source=roi_lookup_src,
             )
 
         if not roi_zones:
@@ -951,6 +1019,7 @@ def stream_accident_detection(
             }]
 
     vehicle_detector = VehicleDetector(conf_threshold=0.20)
+    vehicle_detector.imgsz = 640
     vehicle_tracker = VehicleTracker(history_length=30, only_roi=False, confirm_time=0.3)
 
     accident_detector = AccidentDetector(

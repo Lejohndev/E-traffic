@@ -2,11 +2,41 @@
   "name": "etraffic-ai-frontend",
   "private": true,
   "version": "1.0.0",
+  "description": "e-Traffic AI Desktop Application",
+  "author": "e-Traffic AI",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --port 5173",
     "build": "tsc -b && vite build",
-    "preview": "vite preview --port 4173"
+    "preview": "vite preview --port 4173",
+    "electron:start": "electron .",
+    "electron:dev": "npm run build && electron .",
+    "electron:build": "npm run build && electron-builder --win dir",
+    "electron:build:portable": "npm run build && electron-builder --win portable"
+  },
+  "build": {
+    "appId": "com.etraffic.ai.desktop",
+    "productName": "e-Traffic AI",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "dist",
+        "to": "frontend-dist"
+      }
+    ],
+    "win": {
+      "target": [
+        "dir"
+      ],
+      "signAndEditExecutable": false
+    }
   },
   "dependencies": {
     "lucide-react": "^0.469.0",
@@ -18,6 +48,8 @@
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "tailwindcss": "^4.0.9",
     "typescript": "^5.7.3",
     "vite": "^6.2.0"

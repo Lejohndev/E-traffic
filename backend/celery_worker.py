@@ -4,7 +4,9 @@ sang FastAPI BackgroundTasks / ThreadPool khi chưa bật Redis server (tiện l
 Thuộc thư mục: backend/celery_worker.py
 """
 
+import html as html_lib
 import logging
+import re
 import threading
 from typing import Any, Callable, Dict, Optional
 
@@ -14,9 +16,8 @@ except ImportError:
     Celery = None  # Cho phép chạy mượt bằng FastAPI BackgroundTasks khi chưa cài celery
 
 from backend.database import SessionLocal
-from backend.models import AccidentIncident, DispatchLog
-from backend.services.telegram_notify import send_telegram_alert
-from backend.services.twilio_sos import place_emergency_115_call
+from backend.models import DispatchLog
+from backend.services.telegram_notify import resolve_category_from_channel, send_telegram_alert
 from backend.settings import settings
 
 logger = logging.getLogger("etraffic.celery")
@@ -65,6 +66,13 @@ def is_redis_available() -> bool:
         return False
 
 
+def _strip_html(text: str) -> str:
+    clean = re.sub(r"<[^>]+>", "", text or "")
+    clean = html_lib.unescape(clean)
+    clean = re.sub(r"\s*\n+\s*", " · ", clean)
+    return re.sub(r"\s{2,}", " ", clean).strip()
+
+
 def _save_dispatch_log(
     channel: str,
     message: str,
@@ -78,16 +86,12 @@ def _save_dispatch_log(
         log = DispatchLog(
             incident_id=incident_id,
             channel=channel,
-            message=message,
+            message=_strip_html(message),
             status=status,
             mode=mode,
             external_ref=external_ref,
         )
         db.add(log)
-        if incident_id and channel == "TWILIO_115" and status == "connected":
-            inc = db.query(AccidentIncident).filter(AccidentIncident.id == incident_id).first()
-            if inc and inc.status == "active":
-                inc.status = "dispatched"
         db.commit()
         db.refresh(log)
         return {
@@ -104,31 +108,6 @@ def _save_dispatch_log(
 
 # -------------------- CELERY TASKS --------------------
 
-@_task_decorator(name="etraffic.dispatch_sos_call")
-def task_dispatch_sos_call(
-    incident_id: int,
-    location_name: str,
-    gps_lat: float,
-    gps_lng: float,
-    severity_level: int = 3,
-) -> Dict[str, Any]:
-    """Tác vụ bất đồng bộ: Gọi tự động 115 qua Twilio Voice TTS & lưu DispatchLog."""
-    res = place_emergency_115_call(
-        location_name=location_name,
-        gps_lat=gps_lat,
-        gps_lng=gps_lng,
-        severity_level=severity_level,
-    )
-    return _save_dispatch_log(
-        channel="TWILIO_115",
-        message=res["message"],
-        status=res["status"],
-        mode=res["mode"],
-        incident_id=incident_id,
-        external_ref=res.get("external_ref"),
-    )
-
-
 @_task_decorator(name="etraffic.dispatch_telegram_alert")
 def task_dispatch_telegram_alert(
     incident_id: Optional[int],
@@ -136,8 +115,9 @@ def task_dispatch_telegram_alert(
     image_path: Optional[str] = None,
     channel: str = "TELEGRAM_CSGT",
 ) -> Dict[str, Any]:
-    """Tác vụ bất đồng bộ: Gửi ảnh/clip cảnh báo tới nhóm Telegram CSGT & lưu DispatchLog."""
-    res = send_telegram_alert(text=text, image_path=image_path)
+    """Tác vụ bất đồng bộ: Gửi ảnh/cảnh báo tới đúng Bot Telegram của từng phân hệ & lưu DispatchLog."""
+    category = resolve_category_from_channel(channel)
+    res = send_telegram_alert(text=text, image_path=image_path, category=category)
     return _save_dispatch_log(
         channel=channel,
         message=res["message"],

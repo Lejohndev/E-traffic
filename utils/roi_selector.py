@@ -70,11 +70,21 @@ def _slugify_name(name: str) -> str:
     return slug or "video"
 
 
+def _extract_youtube_id(url: str) -> Optional[str]:
+    """Trích xuất YouTube Video ID 11 ký tự chuẩn từ mọi dạng link YouTube / YouTube Live."""
+    m = re.search(
+        r"(?:youtube\.com/(?:watch\?.*v=|live/|shorts/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})",
+        url,
+    )
+    return m.group(1) if m else None
+
+
 def get_video_roi_id(video_source: Optional[Union[str, int]]) -> str:
     """
-    Tạo mã định danh ROI duy nhất (Video ROI ID) gắn liền với video.
-    Dựa trên tên file gốc và kích thước byte của video để đảm bảo dù truyền đường dẫn tương đối
-    hay tuyệt đối thì cùng một video vẫn luôn nhận đúng 1 ID duy nhất.
+    Tạo mã định danh ROI duy nhất (Video ROI ID) gắn liền với video hoặc link YouTube.
+    - File cục bộ: dựa trên tên file gốc và kích thước byte (`basename|size`).
+    - Link YouTube / YouTube Live: chuẩn hóa theo Video ID 11 ký tự để luôn khớp 100%
+      giữa lúc vẽ ROI trên Web và lúc chạy stream đã giải mã qua yt-dlp.
     """
     if video_source is None or isinstance(video_source, np.ndarray):
         return "roi_default_frame"
@@ -83,7 +93,13 @@ def get_video_roi_id(video_source: Optional[Union[str, int]]) -> str:
     if not src_str:
         return "roi_default_video"
 
-    slug = _slugify_name(src_str)
+    yt_id = _extract_youtube_id(src_str)
+    if yt_id:
+        sig = f"youtube|{yt_id}"
+        short_hash = hashlib.md5(sig.encode("utf-8")).hexdigest()[:8]
+        return f"roi_yt_{yt_id.lower()}_{short_hash}"
+
+    slug = _slugify_name(src_str)[:40]
     if is_live_stream(video_source):
         slug = f"stream_{slug}"
         sig = f"live|{src_str}"
