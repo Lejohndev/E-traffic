@@ -35,7 +35,7 @@
   <sub>
     <i>Minh họa trực tiếp 4 phân hệ vận hành trên e-Traffic AI Dashboard: Tổng quan hội tụ, Phân tích lưu lượng PCU theo làn, Bắt lỗi vượt đèn đỏ &amp; PaddleOCR, và Phát hiện tai nạn RF-DETR.</i>
     <br />
-    ▶ <a href="demo/demo_full.mp4"><b>Xem / Tải video minh họa đầy đủ không cắt (09:30 · HD 720p — demo_full.mp4)</b></a>
+    ▶ <a href="demo/demo_full.mp4"><b>Xem / Tải video minh họa đầy đủ không cắt (04:39 · HD 720p — demo_full.mp4)</b></a>
   </sub>
 </div>
 
@@ -76,7 +76,7 @@ Core/
 │   └── electron/           # Ứng dụng Desktop Electron (main.cjs, preload.cjs, splash screen, đóng gói Windows)
 ├── models/tracker/         # Cấu hình ByteTrack (bytetrack.yaml)
 ├── utils/                  # Đa nguồn video (Local Video / URL / RTSP), lưu/nạp ROI theo Video ID
-└── demo/                   # Minh họa vận hành hệ thống (GIF & Video đầy đủ 09:30)
+└── demo/                   # Minh họa vận hành hệ thống (GIF & Video đầy đủ 04:39)
 ```
 
 ---
