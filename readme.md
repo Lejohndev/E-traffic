@@ -26,7 +26,7 @@
 
 ---
 
-## Minh họa hệ thống (Demo)
+## Minh họa hệ thống
 
 <div align="center">
   <img src="demo/demo_preview.gif" alt="e-Traffic AI Demo Preview" width="100%" />
@@ -42,12 +42,12 @@
 
 ## Các phân hệ chức năng cốt lõi
 
-| Phân hệ | Mô hình / Thuật toán | Chức năng chính |
-| :--- | :--- | :--- |
-| **01. Tổng quan Thông báo** | WebSocket + REST Sync | Hội tụ toàn bộ thông báo từ 3 phân hệ (Ùn tắc, Vượt đèn đỏ, Tai nạn) theo dạng 3 luồng hoặc dòng thời gian, duyệt nhanh vi phạm, lọc tìm kiếm theo biển số/tuyến đường. |
-| **02. Phân tích lưu lượng xe** | `YOLO26m` + `ByteTrack` + PCU | Vẽ đa giác **ROI đa làn** trực tiếp trên giao diện; quy đổi trọng số **PCU** theo đặc thù Việt Nam trên cửa sổ trượt **1 phút**; giữ xác thực loại xe (`≥ 1.0s`), chống dao động ngưỡng (*Hysteresis & Hold Debounce*) và tự động gửi ảnh cảnh báo phân luồng qua Telegram. |
-| **03. Vi phạm & Biển số (LPR)** | `YOLOv8n` + `PaddleOCR` + RegEx | Vẽ vạch dừng đèn đỏ (*Stop Line*) & vùng cho phép rẽ phải; tự động đọc biển số 1 dòng / 2 dòng Việt Nam, khử nhầm lẫn ký tự `0`/`8` bằng phân tích hình học, bầu chọn đa khung hình theo độ sắc nét ảnh và xuất báo cáo Excel/CSV kèm ảnh bằng chứng. |
-| **04. Phát hiện Tai nạn** | `RF-DETR (DINOv2)` + Heuristics | Phát hiện va chạm toàn cảnh không cần NMS (*NMS-free*), tối ưu **CUDA FP16 + Tensor Cache**; xác thực đa khung hình chống báo động giả và tự động chọn **khung hình đỉnh (*Peak Confidence Frame*)** gửi kèm địa chỉ tuyến đường tới Telegram. |
+| Phân hệ                         | Mô hình / Thuật toán            | Chức năng chính                                                                                                                                                                                                                                                             |
+| :------------------------------ | :------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **01. Tổng quan Thông báo**     | WebSocket + REST Sync           | Hội tụ toàn bộ thông báo từ 3 phân hệ (Ùn tắc, Vượt đèn đỏ, Tai nạn) theo dạng 3 luồng hoặc dòng thời gian, duyệt nhanh vi phạm, lọc tìm kiếm theo biển số/tuyến đường.                                                                                                     |
+| **02. Phân tích lưu lượng xe**  | `YOLO26m` + `ByteTrack` + PCU   | Vẽ đa giác **ROI đa làn** trực tiếp trên giao diện; quy đổi trọng số **PCU** theo đặc thù Việt Nam trên cửa sổ trượt **1 phút**; giữ xác thực loại xe (`≥ 1.0s`), chống dao động ngưỡng (_Hysteresis & Hold Debounce_) và tự động gửi ảnh cảnh báo phân luồng qua Telegram. |
+| **03. Vi phạm & Biển số (LPR)** | `YOLOv8n` + `PaddleOCR` + RegEx | Vẽ vạch dừng đèn đỏ (_Stop Line_) & vùng cho phép rẽ phải; tự động đọc biển số 1 dòng / 2 dòng Việt Nam, khử nhầm lẫn ký tự `0`/`8` bằng phân tích hình học, bầu chọn đa khung hình theo độ sắc nét ảnh và xuất báo cáo Excel/CSV kèm ảnh bằng chứng.                       |
+| **04. Phát hiện Tai nạn**       | `RF-DETR (DINOv2)` + Heuristics | Phát hiện va chạm toàn cảnh không cần NMS (_NMS-free_), tối ưu **CUDA FP16 + Tensor Cache**; xác thực đa khung hình chống báo động giả và tự động chọn **khung hình đỉnh (_Peak Confidence Frame_)** gửi kèm địa chỉ tuyến đường tới Telegram.                              |
 
 ---
 
@@ -82,16 +82,3 @@ Core/
 
 - **Kiến trúc tổng thể & Nguyên tắc Event-Driven:** [skill/Instructions.md](skill/Instructions.md)
 - **Hướng dẫn cài đặt môi trường & Lệnh chạy đầy đủ (Backend + Frontend + Worker):** [run.md](run.md)
-
-### Khởi chạy nhanh
-
-```bash
-# 1. Cài đặt phụ thuộc Backend & chạy máy chủ FastAPI
-pip install -r requirements.txt
-uvicorn backend.main_api:app --host 0.0.0.0 --port 8000 --reload
-
-# 2. Chạy giao diện Dashboard (Frontend)
-cd frontend
-npm install
-npm run dev
-```
