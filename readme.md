@@ -7,6 +7,7 @@
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.136-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-19%20%2B%20TypeScript-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[![Electron](https://img.shields.io/badge/Electron-Desktop%20App-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![YOLO](https://img.shields.io/badge/YOLO26m%20%2F%20YOLOv8n-Ultralytics-111116?style=flat-square)](https://docs.ultralytics.com/)
 [![RF-DETR](https://img.shields.io/badge/RF--DETR-DINOv2%20Transformer-6366F1?style=flat-square)](https://github.com/roboflow/rf-detr)
 [![PaddleOCR](https://img.shields.io/badge/PaddleOCR-LPR%20Vietnam-2932E1?style=flat-square)](https://github.com/PaddlePaddle/PaddleOCR)
@@ -22,7 +23,7 @@
 
 - **Tầng xử lý nền (Base Stream):** Nhận diện và theo dõi phương tiện liên tục theo thời gian thực bằng **YOLO26m + ByteTrack** với bộ lọc hậu xử lý chống nhầm lẫn xe hai bánh.
 - **Tầng kích hoạt theo sự kiện (Trigger-based Layer):** Các tác vụ chuyên sâu như cắt vùng biển số (**YOLOv8n**), đọc ký tự (**PaddleOCR + hậu kiểm hình học**) và xác nhận va chạm (**RF-DETR + Heuristics**) chỉ hoạt động đúng ngữ cảnh, giúp giữ tốc độ khung hình mượt mà trên GPU tầm trung.
-- **Tầng điều phối bất đồng bộ & Giao diện trực quan:** Backend **FastAPI + WebSocket + SQLite + Celery/Redis** kết nối trực tiếp với Web Dashboard (**React + Tailwind CSS**, hỗ trợ giao diện Sáng/Tối) và **3 Telegram Bot độc lập** cho từng loại cảnh báo, hỗ trợ linh hoạt nguồn **Video cục bộ** lẫn luồng **URL/RTSP**.
+- **Tầng điều phối bất đồng bộ & Đa nền tảng (Web + Desktop App):** Backend **FastAPI + WebSocket + SQLite + Celery/Redis** kết nối trực tiếp với giao diện **React + Tailwind CSS** (hỗ trợ chế độ Sáng/Tối), triển khai linh hoạt dưới cả **Web Dashboard** lẫn **ứng dụng Desktop độc lập bằng Electron** (tích hợp Splash Screen, đóng gói Windows `.exe` / Portable) cùng **3 Telegram Bot độc lập** cho từng loại cảnh báo, hỗ trợ nguồn **Video cục bộ** lẫn luồng **URL/RTSP**.
 
 ---
 
@@ -70,10 +71,12 @@ Core/
 │   └── event_handlers/
 │       ├── license_plate_detector/   # Bắt lỗi vượt đèn đỏ, YOLOv8n biển số, PaddleOCR + lọc 0/8
 │       └── accident_check/           # RF-DETR FP16 + Heuristics + Peak-Frame capture
-├── frontend/               # React 19 + TypeScript + Tailwind CSS (Home, Overview, Flow, Violations, Accident)
+├── frontend/
+│   ├── src/                # React 19 + TypeScript + Tailwind CSS (Home, Overview, Flow, Violations, Accident)
+│   └── electron/           # Ứng dụng Desktop Electron (main.cjs, preload.cjs, splash screen, đóng gói Windows)
 ├── models/tracker/         # Cấu hình ByteTrack (bytetrack.yaml)
 ├── utils/                  # Đa nguồn video (Local Video / URL / RTSP), lưu/nạp ROI theo Video ID
-└── demo/                   # Minh họa vận hành hệ thống (GIF & HD Highlight)
+└── demo/                   # Minh họa vận hành hệ thống (GIF & Video đầy đủ 09:30)
 ```
 
 ---
@@ -81,4 +84,13 @@ Core/
 ## Cài đặt & Tài liệu chi tiết
 
 - **Kiến trúc tổng thể & Nguyên tắc Event-Driven:** [skill/Instructions.md](skill/Instructions.md)
-- **Hướng dẫn cài đặt môi trường & Lệnh chạy đầy đủ (Backend + Frontend + Worker):** [run.md](run.md)
+- **Hướng dẫn cài đặt môi trường & Lệnh chạy đầy đủ (Backend + Frontend + Electron Desktop App):** [run.md](run.md)
+
+### Chạy / Đóng gói ứng dụng Desktop (Electron)
+
+```bash
+cd frontend
+npm run electron:dev             # Chạy ứng dụng Desktop Electron
+npm run electron:build           # Đóng gói bản cài đặt Windows (release/)
+npm run electron:build:portable  # Đóng gói bản Portable (.exe chạy ngay)
+```
