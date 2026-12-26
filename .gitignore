@@ -56,9 +56,9 @@ models/weights/*
 *.mov
 *.mkv
 *.webm
-# Giữ lại video nền nhẹ cho Trang chủ và bản minh họa nhẹ cho README
+# Giữ lại video nền nhẹ cho Trang chủ và bản minh họa đầy đủ cho README
 !frontend/public/homepage.mp4
-!demo/demo_highlight.mp4
+!demo/demo_full.mp4
 !demo/demo_preview.gif
 
 # -------------------- 6. Frontend (Node / Vite / TypeScript) --------------------
